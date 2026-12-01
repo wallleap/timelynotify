@@ -33,6 +33,12 @@ class StoredEncryptionConfig extends Object {
   deviceKey: string = '';
 }
 
+/** 读取可继续使用旧 Key，但只有完整迁移并清理成功后才允许覆盖配置。 */
+class LoadedEncryptionConfigs {
+  configs: Record<string, EncryptionConfig> = {};
+  canWrite: boolean = false;
+}
+
 // 加密配置单独持久化，避免密钥混入服务器列表、复制地址或其它导出路径。
 export class EncryptionConfigService {
   static expectedKeyBytes(algorithm: string): number {
@@ -92,12 +98,12 @@ export class EncryptionConfigService {
   }
 
   static async get(context: common.Context | null, serverId: string): Promise<EncryptionConfig> {
-    const configs: Record<string, EncryptionConfig> = await EncryptionConfigService.load(context);
+    const configs: Record<string, EncryptionConfig> = (await EncryptionConfigService.load(context)).configs;
     return configs[serverId] || new EncryptionConfig();
   }
 
   static async findByDeviceKey(context: common.Context | null, deviceKey: string): Promise<EncryptionConfig | null> {
-    const configs: Record<string, EncryptionConfig> = await EncryptionConfigService.load(context);
+    const configs: Record<string, EncryptionConfig> = (await EncryptionConfigService.load(context)).configs;
     const ids: string[] = Object.keys(configs);
     for (let i: number = 0; i < ids.length; i++) {
       const config: EncryptionConfig = configs[ids[i]];
@@ -115,7 +121,10 @@ export class EncryptionConfigService {
       return false;
     }
     // 先读取并完成旧版明文 Key 迁移，再写入用户本次提交的 Key，避免迁移值覆盖新值。
-    const configs: Record<string, EncryptionConfig> = await EncryptionConfigService.load(context);
+    const loaded: LoadedEncryptionConfigs = await EncryptionConfigService.load(context);
+    // 其它服务器仍有未迁移 Key 时，不能保存纯元数据并删除其唯一的旧 Key。
+    if (!loaded.canWrite) return false;
+    const configs: Record<string, EncryptionConfig> = loaded.configs;
     if (config.key.length > 0 && !await EncryptionKeyStoreService.put(serverId, config.key)) {
       return false;
     }
@@ -125,7 +134,9 @@ export class EncryptionConfigService {
 
   static async remove(context: common.Context | null, serverId: string): Promise<boolean> {
     // 必须先读取配置；否则旧版 Preferences 中的明文 Key 会在删除安全资产后被迁移回来。
-    const configs: Record<string, EncryptionConfig> = await EncryptionConfigService.load(context);
+    const loaded: LoadedEncryptionConfigs = await EncryptionConfigService.load(context);
+    if (!loaded.canWrite) return false;
+    const configs: Record<string, EncryptionConfig> = loaded.configs;
     if (!await EncryptionKeyStoreService.remove(serverId)) {
       return false;
     }
@@ -140,7 +151,9 @@ export class EncryptionConfigService {
   }
 
   static async updateDeviceKey(context: common.Context | null, serverId: string, deviceKey: string): Promise<void> {
-    const configs: Record<string, EncryptionConfig> = await EncryptionConfigService.load(context);
+    const loaded: LoadedEncryptionConfigs = await EncryptionConfigService.load(context);
+    if (!loaded.canWrite) return;
+    const configs: Record<string, EncryptionConfig> = loaded.configs;
     const config: EncryptionConfig | undefined = configs[serverId];
     if (!config || !config.enabled || config.deviceKey === deviceKey) {
       return;
@@ -149,8 +162,9 @@ export class EncryptionConfigService {
     await EncryptionConfigService.persistMetadata(context, configs);
   }
 
-  private static async load(context: common.Context | null): Promise<Record<string, EncryptionConfig>> {
-    const result: Record<string, EncryptionConfig> = {};
+  private static async load(context: common.Context | null): Promise<LoadedEncryptionConfigs> {
+    const loaded: LoadedEncryptionConfigs = new LoadedEncryptionConfigs();
+    const result: Record<string, EncryptionConfig> = loaded.configs;
     const json: string = await PreferencesUtil.getString(context, KEY_SERVER_ENCRYPTION_CONFIGS, '{}');
     try {
       const raw = JSON.parse(json) as Record<string, Object>;
@@ -177,13 +191,16 @@ export class EncryptionConfigService {
         }
       }
       // 仅当所有旧 Key 都已安全写入后，才重写 Preferences 清除其中的明文 Key。
-      if (hasLegacyKey && migrationSucceeded) {
-        await EncryptionConfigService.persistMetadata(context, result);
+      if (hasLegacyKey) {
+        // 清理旧明文也必须成功，否则后续读取可能再次用旧 Key 覆盖本次新保存的 Key。
+        loaded.canWrite = migrationSucceeded && await EncryptionConfigService.persistMetadata(context, result);
+      } else {
+        loaded.canWrite = true;
       }
     } catch (_err) {
-      // 配置损坏时按空配置处理，避免影响未加密消息的正常使用。
+      // 读取异常仍返回已读取配置，但禁止把不完整快照写回覆盖原配置。
     }
-    return result;
+    return loaded;
   }
 
   private static async persistMetadata(context: common.Context | null,
