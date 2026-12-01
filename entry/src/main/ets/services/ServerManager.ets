@@ -133,6 +133,8 @@ export class ServerManager {
   // 内置 server 的 clientToken 映射（id → token）。内置条目本身不持久化，
   // 但用户配置的 per-server client token 必须跨启动保留
   private static readonly KEY_BUILTIN_CLIENT_TOKENS: string = 'server_builtin_client_tokens';
+  // 内置条目由工厂动态构造，用户名称单独保存；缺省走本地化默认名，空串表示显示域名。
+  private static readonly KEY_BUILTIN_NAMES: string = 'server_builtin_names';
   private static readonly KEY_HISTORY_PREFIX: string = 'server_history_';
   private static readonly KEY_LEGACY_UNKNOWN: string = 'server_legacy_unknown_keys';
   private servers: ServerEntry[] = [];
@@ -143,6 +145,7 @@ export class ServerManager {
   // 内置项：baseURL 不持久化、不缓存，每次获取都从 ApiConfig 动态取值，
   // 保证 ApiConfig.PROD_BASE_URL 修改后内置项地址立即跟随
   private deletedBuiltInIds: string[] = [];
+  private builtinNames: Record<string, string> = {};
   private listeners: ServerChangeListener[] = [];
   // 初始化 Promise：所有需要读取当前 server/baseURL 的入口都应先 await ensureLoaded()，
   // 避免与 load() 竞态导致读到空 currentId 走兜底生产 URL
@@ -230,6 +233,24 @@ export class ServerManager {
           }
         } catch (err) {
           this.deletedBuiltInIds = [];
+        }
+      }
+
+      // 名称覆盖先于工厂恢复；仅接纳已知内置 ID 的字符串，空串也必须保留。
+      const builtinNamesRaw: string = await PreferencesUtil.getString(ctx, ServerManager.KEY_BUILTIN_NAMES, '');
+      if (builtinNamesRaw) {
+        try {
+          const rawNames: Object = JSON.parse(builtinNamesRaw) as Object;
+          if (rawNames && typeof rawNames === 'object' && !(rawNames instanceof Array)) {
+            const names: Record<string, Object> = rawNames as Record<string, Object>;
+            const defaults: ServerEntry[] = this.getBuiltInServers();
+            for (let i: number = 0; i < defaults.length; i++) {
+              const name: Object | undefined = names[defaults[i].id];
+              if (typeof name === 'string') this.builtinNames[defaults[i].id] = name;
+            }
+          }
+        } catch (_err) {
+          hilog.warn(DOMAIN, TAG, '内置 server 名称映射解析失败，使用默认名称');
         }
       }
 
@@ -766,26 +787,48 @@ export class ServerManager {
     return true;
   }
 
-  // 重命名服务器。context 可传 null
+  /** 重命名沿用布尔返回值：保存失败或目标变化时不发布候选名称。 */
   async renameServer(context: common.Context | null, id: string, newName: string): Promise<boolean> {
-    const ctx: common.Context | null = resolveContext(context);
-    const target: ServerEntry | null = this.findById(id);
-    if (!target) {
+    const name: string = newName.trim();
+    try {
+      return await this.serializePersistence(() => this.commitServerName(context, id, name));
+    } catch (_err) {
+      // 服务页和通知页均按 false 显示已有失败提示，不输出用户输入的名称或错误正文。
+      hilog.warn(DOMAIN, TAG, '服务器名称保存失败');
       return false;
     }
-    const name: string = newName.trim();
+  }
+
+  /** 自定义名称随原列表保存，内置名称只写显示覆盖，不改地址、Key 或 Token。 */
+  private async commitServerName(context: common.Context | null, id: string, name: string): Promise<boolean> {
+    const ctx: common.Context | null = resolveContext(context);
+    if (!await this.restorePendingPartitionWrites(ctx)) return false;
+    const target: ServerEntry | null = this.findById(id);
+    if (!target) return false;
+    const previousName: string = target.name;
+    const baseURL: string = target.baseURL;
+    const storageKey: string = target.isBuiltIn ? ServerManager.KEY_BUILTIN_NAMES : PreferencesUtil.KEY_SERVER_LIST_JSON;
+    const previousJson: string = target.isBuiltIn ? this.builtinNamesJson() : this.customServersJson();
+    const candidateJson: string = target.isBuiltIn ? this.builtinNamesJson(id, name) :
+      this.customServersJson(id, undefined, undefined, name);
+    if (!await PreferencesUtil.putString(ctx, storageKey, candidateJson)) {
+      this.pendingPartitionRestores.set(storageKey, previousJson);
+      await this.restorePendingPartitionWrites(ctx);
+      return false;
+    }
+    if (this.findById(id) !== target || target.baseURL !== baseURL || target.name !== previousName) return false;
+    if (target.isBuiltIn) this.builtinNames[id] = name;
     target.name = name;
-    await this.persist(ctx);
-    hilog.info(DOMAIN, TAG, '已重命名：id=%{public}s name=%{public}s', id, name);
-    this.emitChange();
+    if (previousName !== name) this.emitChange();
     return true;
   }
 
   // 内置项定义与工厂：每次调用都用 ApiConfig 当前值，避免编译期固化
   private getBuiltInServers(): ServerEntry[] {
+    const savedName: string | undefined = this.builtinNames['builtin-prod'];
     const prod = new ServerEntry(
       'builtin-prod',
-      tr($r('app.string.srvstore_default_server_name')),
+      typeof savedName === 'string' ? savedName : tr($r('app.string.srvstore_default_server_name')),
       normalizeBaseURL(ApiConfig.PROD_BASE_URL),
       true,
     );
@@ -833,14 +876,14 @@ export class ServerManager {
   }
 
   /** 构造候选 JSON，不修改外部正在读取的 ServerEntry。 */
-  private customServersJson(serverId: string = '', deviceKey?: string, clientToken?: string): string {
+  private customServersJson(serverId: string = '', deviceKey?: string, clientToken?: string, name?: string): string {
     const customs: ServerEntryJson[] = [];
     for (let i = 0; i < this.servers.length; i++) {
       const s: ServerEntry = this.servers[i];
       if (!s.isBuiltIn) {
         const j = new ServerEntryJson();
         j.id = s.id;
-        j.name = s.name;
+        j.name = s.id === serverId && name !== undefined ? name : s.name;
         j.baseURL = s.baseURL;
         j.isBuiltIn = false;
         j.deviceKey = s.id === serverId && deviceKey !== undefined ? deviceKey : s.deviceKey;
@@ -891,6 +934,15 @@ export class ServerManager {
       }
     }
     return JSON.stringify(builtinTokens);
+  }
+
+  /** 只保存用户名称覆盖；缺省与显式空名称不同，不能过滤空串。 */
+  private builtinNamesJson(serverId: string = '', name?: string): string {
+    const names: Record<string, string> = {};
+    const ids: string[] = Object.keys(this.builtinNames);
+    for (let i: number = 0; i < ids.length; i++) names[ids[i]] = this.builtinNames[ids[i]];
+    if (name !== undefined) names[serverId] = name;
+    return JSON.stringify(names);
   }
 
   private findById(id: string): ServerEntry | null {
