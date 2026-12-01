@@ -194,6 +194,8 @@ function rowToMessage(rs: relationalStore.ResultSet): NotifyMessage {
  */
 export class MessageCacheStore {
   private static store: relationalStore.RdbStore | null = null;
+  // 首次并发读取共享建表与迁移任务，避免在同一数据库上重复初始化。
+  private static opening: Promise<relationalStore.RdbStore | null> | null = null;
 
   /**
    * 旧库结构迁移。
@@ -361,6 +363,8 @@ export class MessageCacheStore {
       }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'migrateSchema 失败：%{public}s', formatError(err));
+      // 迁移未完成的连接不能交给业务查询，交由初始化入口清理并允许后续重试。
+      throw err instanceof Error ? err : new Error(formatError(err));
     }
   }
 
@@ -368,17 +372,34 @@ export class MessageCacheStore {
     if (MessageCacheStore.store) {
       return MessageCacheStore.store;
     }
+    if (!MessageCacheStore.opening) {
+      MessageCacheStore.opening = MessageCacheStore.openStore();
+    }
+    const pending: Promise<relationalStore.RdbStore | null> = MessageCacheStore.opening;
+    try {
+      return await pending;
+    } finally {
+      // 多个等待者陆续返回时，不清除后来新建的重试任务。
+      if (MessageCacheStore.opening === pending) {
+        MessageCacheStore.opening = null;
+      }
+    }
+  }
+
+  /** 初始化全部成功后才发布实例；失败连接释放后返回 null，保留现有调用方的错误处理。 */
+  private static async openStore(): Promise<relationalStore.RdbStore | null> {
     const ctx = AppContextStore.getInstance().getContext();
     if (!ctx) {
       hilog.error(DOMAIN, TAG, 'getStore 无法获取 context');
       return null;
     }
+    let db: relationalStore.RdbStore | null = null;
     try {
       const config: relationalStore.StoreConfig = {
         name: DB_NAME,
         securityLevel: relationalStore.SecurityLevel.S1,
       };
-      const db: relationalStore.RdbStore = await relationalStore.getRdbStore(ctx, config);
+      db = await relationalStore.getRdbStore(ctx, config);
       await db.executeSql(SQL_CREATE_MSG);
       await db.executeSql(SQL_CREATE_MSG_INDEX);
       await db.executeSql(SQL_CREATE_META);
@@ -389,6 +410,13 @@ export class MessageCacheStore {
       return db;
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'getRdbStore 失败：%{public}s', formatError(err));
+      if (db) {
+        try {
+          await db.close();
+        } catch (closeErr) {
+          hilog.warn(DOMAIN, TAG, '关闭初始化失败的数据库失败：%{public}s', formatError(closeErr));
+        }
+      }
       return null;
     }
   }
