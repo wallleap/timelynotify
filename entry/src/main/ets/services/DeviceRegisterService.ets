@@ -354,11 +354,11 @@ export class DeviceRegisterService {
       }
       this.registrationErrors.delete(taskKey);
       try {
-        await ServerManager.getInstance().updateServerDeviceKey(ctx, serverId, finalKey);
+        const committed: boolean = await ServerManager.getInstance().updateServerDeviceKey(ctx, serverId, finalKey);
         // 本地身份保存失败时不能把新 Key 交给同步层迁移通知。
         const saved: ServerEntry | undefined = ServerManager.getInstance().getList()
           .find((server: ServerEntry) => server.id === serverId);
-        if (!saved || saved.baseURL !== baseURL || saved.deviceKey !== finalKey) {
+        if (!committed || !saved || saved.baseURL !== baseURL || saved.deviceKey !== finalKey) {
           this.registrationErrors.set(taskKey, tr($r('app.string.devreg_save_info_failed')));
           return null;
         }
@@ -457,8 +457,15 @@ export class DeviceRegisterService {
       }
 
       // 保证 ServerManager 初始化完成再拼 URL，避免读到兜底生产 URL
-      await ServerManager.getInstance().ensureLoaded();
-      const fullURL: string = ServerManager.getInstance().resolveURL(ApiConfig.REGISTER_PATH);
+      const mgr: ServerManager = ServerManager.getInstance();
+      await mgr.ensureLoaded();
+      const target: ServerEntry | null = mgr.getCurrentServer();
+      if (!target) return null;
+      // 固定请求目标；等待响应期间切换当前服务不能把 Key 写到另一台服务上。
+      const serverId: string = target.id;
+      const baseURL: string = target.baseURL;
+      const previousKey: string = target.deviceKey;
+      const fullURL: string = mgr.resolveURL(ApiConfig.REGISTER_PATH);
       hilog.info(DOMAIN, TAG, '开始注册：POST %{public}s', fullURL);
       const resp: HttpResponse<RegisterEnvelope> = await HttpUtil.post<RegisterEnvelope, RegisterRequest>(
         fullURL,
@@ -506,22 +513,13 @@ export class DeviceRegisterService {
       }
 
       if (newDeviceKey && newDeviceKey.length > 0) {
-        // 1) 写全局缓存（ensureRegistered 的 cache-hit 仍需，且 getCurrentDeviceKey 会兜底回退）
+        const current: ServerEntry | undefined = mgr.getList().find((server: ServerEntry) => server.id === serverId);
+        if (!current || current.baseURL !== baseURL || current.deviceKey !== previousKey) return null;
+        // per-server 是权威来源，保存失败不能更新全局兼容缓存或返回新 Key。
+        if (!await mgr.updateServerDeviceKey(ctx, serverId, newDeviceKey)) return null;
+        const saved: ServerEntry | undefined = mgr.getList().find((server: ServerEntry) => server.id === serverId);
+        if (!saved || saved.baseURL !== baseURL || saved.deviceKey !== newDeviceKey) return null;
         await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_DEVICE_KEY, newDeviceKey);
-        // 2) 同步写 per-server（当前 server），这才是真正的权威数据源
-        try {
-          const mgr = ServerManager.getInstance();
-          await mgr.ensureLoaded();
-          const cur = mgr.getCurrentServer();
-          if (cur) {
-            // 本地历史按数据库实例与 device_key 隔离。切换 Key 时保留原 Key 的本地通知，
-            // 新命名空间会独立建立同步进度，不再清除可能属于旧历史的原始 Key 缓存。
-            await mgr.updateServerDeviceKey(ctx, cur.id, newDeviceKey);
-            hilog.info(DOMAIN, TAG, 'doRegister：已同步 per-server deviceKey');
-          }
-        } catch (err) {
-          hilog.warn(DOMAIN, TAG, 'doRegister：同步 per-server deviceKey 异常：%{public}s', String(err));
-        }
         return newDeviceKey;
       } else {
         hilog.warn(DOMAIN, TAG, '注册响应业务成功但 data 中 device_key/key 均为空');

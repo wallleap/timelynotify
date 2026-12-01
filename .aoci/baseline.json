@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-01T23:14:25Z",
+  "updated_at": "2026-12-01T23:24:07Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -87,9 +87,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "20fa70cbd5f05fbf82878b30e4a5c93220d0f31505f9f327b49fbe35ac160d83",
-      "size": 58408,
-      "normalized_sha256": "20fa70cbd5f05fbf82878b30e4a5c93220d0f31505f9f327b49fbe35ac160d83"
+      "sha256": "535525a185a281d929fbb3baafc16f64d0291af3c992c6f5304e53a2328744bb",
+      "size": 59483,
+      "normalized_sha256": "535525a185a281d929fbb3baafc16f64d0291af3c992c6f5304e53a2328744bb"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "5879d3af199e32c66192701251c2134f1b4222f960cbb311efc4ba67abb1581e",
-      "size": 57467,
-      "normalized_sha256": "5879d3af199e32c66192701251c2134f1b4222f960cbb311efc4ba67abb1581e"
+      "sha256": "3ffca52d33f8f22874f978d856f231f68787a4bf68d32377ba02ae113a90317e",
+      "size": 58172,
+      "normalized_sha256": "3ffca52d33f8f22874f978d856f231f68787a4bf68d32377ba02ae113a90317e"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -561,9 +561,9 @@
     },
     "entry/src/main/ets/services/DeviceRegisterService.ets": {
       "role": "index",
-      "sha256": "2c3316845353521cd4a2f7150b6e7e63d43392e1bca7bee9bd5cc4aaa8b37371",
-      "size": 29252,
-      "normalized_sha256": "2c3316845353521cd4a2f7150b6e7e63d43392e1bca7bee9bd5cc4aaa8b37371"
+      "sha256": "1ac312a8a7d15db6353547a086cc0dceeafb67ceb302e1f0c217382c09723f5e",
+      "size": 29357,
+      "normalized_sha256": "1ac312a8a7d15db6353547a086cc0dceeafb67ceb302e1f0c217382c09723f5e"
     },
     "entry/src/main/ets/services/DonationService.ets": {
       "role": "index",
@@ -657,9 +657,9 @@
     },
     "entry/src/main/ets/services/ServerManager.ets": {
       "role": "index",
-      "sha256": "97bd233f3d0a0b35e15807faa9b58af82f375ccb69cc9691e32497d23f630d56",
-      "size": 32998,
-      "normalized_sha256": "97bd233f3d0a0b35e15807faa9b58af82f375ccb69cc9691e32497d23f630d56"
+      "sha256": "8266d3f5b2d3fb8f50d87a5bb9e0514087692c660f5cfb64acb20eab733e351c",
+      "size": 36166,
+      "normalized_sha256": "8266d3f5b2d3fb8f50d87a5bb9e0514087692c660f5cfb64acb20eab733e351c"
     },
     "entry/src/main/ets/services/ThemeService.ets": {
       "role": "index",
@@ -1559,6 +1559,12 @@
       "sha256": "983231231c520f0ee35321b77c7bd84c64d0a736f83a9f03cb5b839ff5d96667",
       "size": 4025,
       "normalized_sha256": "983231231c520f0ee35321b77c7bd84c64d0a736f83a9f03cb5b839ff5d96667"
+    },
+    "scripts/server-device-key.test.cjs": {
+      "role": "index",
+      "sha256": "d02d742b5b98679daafcdfeee9e3af2e52a75d4e407cd179ff3948cfe3647f97",
+      "size": 12470,
+      "normalized_sha256": "d02d742b5b98679daafcdfeee9e3af2e52a75d4e407cd179ff3948cfe3647f97"
     },
     "signature/debug.cer": {
       "role": "index",

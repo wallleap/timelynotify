@@ -150,6 +150,10 @@ export class ServerManager {
   private readyResolver: (() => void) | null = null;
   private loadingPromise: Promise<void> | null = null;
   private hasLoaded: boolean = false;
+  // Key 提交与整份配置保存共享队列；快照在执行时生成，避免后续保存覆写已确认的 Key。
+  private persistenceQueue: Promise<void> = Promise.resolve();
+  // put 后 flush 失败可能留下新内存值，恢复成功前阻止队列内的后续配置写入。
+  private pendingKeyRestores: Map<string, string> = new Map<string, string>();
 
   private constructor() {
     this.ready = new Promise<void>((resolve) => {
@@ -505,30 +509,48 @@ export class ServerManager {
     return key ?? '';
   }
 
-  // 更新指定 server 的 device_key 并持久化。context 可传 null
-  async updateServerDeviceKey(context: common.Context | null, serverId: string, deviceKey: string): Promise<void> {
+  /** 只有设备 Key 写盘成功才更新运行时身份；失败不得交付给通知同步。 */
+  async updateServerDeviceKey(context: common.Context | null, serverId: string, deviceKey: string): Promise<boolean> {
+    return this.serializePersistence(() => this.commitServerDeviceKey(context, serverId, deviceKey));
+  }
+
+  /** 沿用原存储分区：内置 Key 单独映射，自定义 Key 仍随自定义条目列表保存。 */
+  private async commitServerDeviceKey(context: common.Context | null, serverId: string,
+    deviceKey: string): Promise<boolean> {
     const ctx: common.Context | null = resolveContext(context);
+    if (!await this.restorePendingKeyWrites(ctx)) return false;
     const entry: ServerEntry | null = this.findById(serverId);
-    if (entry) {
-      if (entry.deviceKey !== deviceKey) {
-        const previousKey: string = entry.deviceKey;
-        if (previousKey && entry.historyKeys.indexOf(previousKey) < 0) {
-          const remembered: boolean = await this.rememberHistory(serverId, entry.instanceId, previousKey);
-          if (!remembered) {
-            hilog.warn(DOMAIN, TAG, '旧 device_key 归属保存失败：serverId=%{public}s', serverId);
-            return;
-          }
-        }
-        entry.deviceKey = deviceKey;
-        await this.persist(ctx);
-        await this.refreshLegacyUnknownKeys(ctx);
-        hilog.info(DOMAIN, TAG, '已更新 device_key：serverId=%{public}s key=%{public}s', serverId, deviceKey);
-        // key 决定通知缓存与远端历史的归属；变更后必须通知视图丢弃旧 key 的内存数据并重新同步。
-        this.emitChange();
+    if (!entry) return false;
+    const previousKey: string = entry.deviceKey;
+    const baseURL: string = entry.baseURL;
+    const changed: boolean = previousKey !== deviceKey;
+    if (changed && previousKey && entry.historyKeys.indexOf(previousKey) < 0) {
+      const remembered: boolean = await this.rememberHistory(serverId, entry.instanceId, previousKey);
+      if (!remembered) {
+        hilog.warn(DOMAIN, TAG, '旧 device_key 归属保存失败：serverId=%{public}s', serverId);
+        return false;
       }
-      // 即使 ServerEntry 已是同一 deviceKey，也要修复旧版或中断流程留下的加密配置索引。
-      await EncryptionConfigService.updateDeviceKey(ctx, serverId, deviceKey);
     }
+    if (this.findById(serverId) !== entry || entry.baseURL !== baseURL || entry.deviceKey !== previousKey) return false;
+    const storageKey: string = entry.isBuiltIn ? ServerManager.KEY_BUILTIN_DEVICE_KEYS : PreferencesUtil.KEY_SERVER_LIST_JSON;
+    const previousJson: string = entry.isBuiltIn ? this.builtinDeviceKeysJson() : this.customServersJson();
+    const candidateJson: string = entry.isBuiltIn ? this.builtinDeviceKeysJson(serverId, deviceKey) :
+      this.customServersJson(serverId, deviceKey);
+    if (!await PreferencesUtil.putString(ctx, storageKey, candidateJson)) {
+      this.pendingKeyRestores.set(storageKey, previousJson);
+      await this.restorePendingKeyWrites(ctx);
+      return false;
+    }
+    // 设置页可能在写盘期间删除目标；这种迟到提交不能作为当前注册成功交付。
+    if (this.findById(serverId) !== entry || entry.baseURL !== baseURL || entry.deviceKey !== previousKey) return false;
+    entry.deviceKey = deviceKey;
+    if (changed) {
+      await this.refreshLegacyUnknownKeys(ctx);
+      this.emitChange();
+    }
+    // 同 Key 也确认写盘并修复旧版或中断流程留下的解密配置索引。
+    await EncryptionConfigService.updateDeviceKey(ctx, serverId, deviceKey);
+    return true;
   }
 
   // 获取当前 server 用户配置的 client token（不含内置默认；空串 = 用户未配置，调用方应回退默认）
@@ -745,9 +767,28 @@ export class ServerManager {
     return false;
   }
 
-  private async persist(context: common.Context | null): Promise<void> {
-    const ctx: common.Context | null = resolveContext(context);
-    // 持久化自定义（非内置）条目
+  /** 失败不阻塞下一次恢复重试；队列内不得重新进入 persist。 */
+  private serializePersistence<T>(operation: () => Promise<T>): Promise<T> {
+    const result: Promise<T> = this.persistenceQueue.then(operation);
+    this.persistenceQueue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  /** 队列内先恢复未确认值，再继续后续保存；其它服务的 Preferences 写入不受本队列控制。 */
+  private async restorePendingKeyWrites(context: common.Context | null): Promise<boolean> {
+    const keys: string[] = Array.from(this.pendingKeyRestores.keys());
+    for (let i: number = 0; i < keys.length; i++) {
+      const value: string | undefined = this.pendingKeyRestores.get(keys[i]);
+      if (value !== undefined) {
+        if (!await PreferencesUtil.putString(context, keys[i], value)) return false;
+        this.pendingKeyRestores.delete(keys[i]);
+      }
+    }
+    return true;
+  }
+
+  /** 构造候选 JSON，不修改外部正在读取的 ServerEntry。 */
+  private customServersJson(serverId: string = '', deviceKey: string = ''): string {
     const customs: ServerEntryJson[] = [];
     for (let i = 0; i < this.servers.length; i++) {
       const s: ServerEntry = this.servers[i];
@@ -757,22 +798,38 @@ export class ServerManager {
         j.name = s.name;
         j.baseURL = s.baseURL;
         j.isBuiltIn = false;
-        j.deviceKey = s.deviceKey;
+        j.deviceKey = s.id === serverId ? deviceKey : s.deviceKey;
         j.clientToken = s.clientToken;
         customs.push(j);
       }
     }
-    await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_LIST_JSON, JSON.stringify(customs));
-    await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_CURRENT_ID, this.currentId);
-    // 持久化内置 server 的 deviceKey 映射（仅非空项）
+    return JSON.stringify(customs);
+  }
+
+  /** 内置 Key 仍保存在原有映射中，空候选 Key 从映射移除。 */
+  private builtinDeviceKeysJson(serverId: string = '', deviceKey: string = ''): string {
     const builtinKeys: Record<string, string> = {};
     for (let i = 0; i < this.servers.length; i++) {
       const s: ServerEntry = this.servers[i];
-      if (s.isBuiltIn && s.deviceKey && s.deviceKey.length > 0) {
-        builtinKeys[s.id] = s.deviceKey;
+      const key: string = s.id === serverId ? deviceKey : s.deviceKey;
+      if (s.isBuiltIn && key.length > 0) {
+        builtinKeys[s.id] = key;
       }
     }
-    await PreferencesUtil.putString(ctx, ServerManager.KEY_BUILTIN_DEVICE_KEYS, JSON.stringify(builtinKeys));
+    return JSON.stringify(builtinKeys);
+  }
+
+  private async persist(context: common.Context | null): Promise<void> {
+    return this.serializePersistence(() => this.persistCurrentState(context));
+  }
+
+  /** 其它配置操作保留原契约，但与 Key 提交按序生成和写入当前快照。 */
+  private async persistCurrentState(context: common.Context | null): Promise<void> {
+    const ctx: common.Context | null = resolveContext(context);
+    if (!await this.restorePendingKeyWrites(ctx)) return;
+    await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_LIST_JSON, this.customServersJson());
+    await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_CURRENT_ID, this.currentId);
+    await PreferencesUtil.putString(ctx, ServerManager.KEY_BUILTIN_DEVICE_KEYS, this.builtinDeviceKeysJson());
     // 持久化内置 server 的 clientToken 映射（仅非空项）
     const builtinTokens: Record<string, string> = {};
     for (let i = 0; i < this.servers.length; i++) {
