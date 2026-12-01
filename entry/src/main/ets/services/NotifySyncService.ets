@@ -260,7 +260,6 @@ export class NotifySyncService {
     if (this.foreground) {
       AppStorage.setOrCreate(KEY_NOTIFY_SYNC_PROGRESS, tr($r('app.string.nsync_progress'), this.processed));
     }
-    this.publishRevision();
   }
 
   private recordServerResult(serverId: string, error: string): void {
@@ -371,7 +370,7 @@ export class NotifySyncService {
             err instanceof Error ? err.message : String(err));
         }
       }
-      this.publishRevision();
+      // 数据提交、过期清理及错误变化各自发布版本；空轮次不触发通知页重复查库。
       if (this.feedbackTimer >= 0) {
         clearTimeout(this.feedbackTimer);
       }
@@ -448,6 +447,8 @@ export class NotifySyncService {
         if (!(await MessageCacheStore.upsertMessages(sourceKey, result.messages))) {
           return tr($r('app.string.nsync_local_save_failed'));
         }
+        // 落库即通知列表，即使随后退后台或为手动删除让出，也不会漏掉已保存的这一页。
+        this.publishRevision();
         // 本地事务完成后才能让出；未清理的远端副本会在恢复同步时重新读取。
         if (!this.attemptCurrent(server.id, version, epoch)) {
           return '';

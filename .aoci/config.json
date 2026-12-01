@@ -129,6 +129,17 @@
         "created_by": "aoci-init",
         "order": 106,
         "enabled": true
+      },
+      {
+        "rule_id": "local-verification-shots",
+        "action": "exclude",
+        "pattern": ".verify-shots",
+        "pattern_kind": "directory",
+        "reason": "本地模拟器界面校验截图及 UI 树，属于验证产物，不纳入仓库认知与提交",
+        "source": "user",
+        "created_by": "codex",
+        "order": 0,
+        "enabled": true
       }
     ]
   },
