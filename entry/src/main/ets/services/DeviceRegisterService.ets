@@ -9,6 +9,16 @@ import { AppContextStore } from '../common/AppContextStore';
 import { DOMAIN } from '../common/Constant';
 
 const TAG: string = 'DeviceRegister';
+// Token 缓存只表示获取结果；每个目标的成功回执独立保存，失败不能被缓存命中掩盖。
+const KEY_DEVICE_TOKEN_BINDINGS: string = 'device_token_bindings';
+
+/** 成功回执绑定完整目标；地址或 Key 变化后必须重新确认。 */
+class DeviceTokenBinding extends Object {
+  serverId: string = '';
+  baseURL: string = '';
+  deviceKey: string = '';
+  token: string = '';
+}
 
 /** 读取当前语言的字符串资源（注册错误文案）；Context 未就绪时回退空串 */
 function tr(res: Resource, arg1?: string | number, arg2?: string | number): string {
@@ -65,6 +75,8 @@ export class DeviceRegisterService {
   // Push Kit 没有 HTTP 超时参数，单独限制获取 Token 的等待并合并并发调用。
   private tokenPromise: Promise<string> | null = null;
   private tokenError: string = '';
+  // 启动检查的并发调用共用完整重绑轮次，不只合并 getToken。
+  private tokenRefreshPromise: Promise<boolean> | null = null;
 
   static getInstance(): DeviceRegisterService {
     if (!DeviceRegisterService.instance) {
@@ -150,8 +162,19 @@ export class DeviceRegisterService {
     return this.doRegister(ctx, deviceKey);
   }
 
-  // 返回 true 表示 token 发生过变更并已触发重绑。
+  // 返回 true 表示 Token 变化；Token 相同仍会补试没有成功回执的服务器。
   async refreshTokenIfNeeded(context: common.Context | null = null): Promise<boolean> {
+    if (this.tokenRefreshPromise) return this.tokenRefreshPromise;
+    this.tokenRefreshPromise = this.refreshTokenBindings(context);
+    try {
+      return await this.tokenRefreshPromise;
+    } finally {
+      this.tokenRefreshPromise = null;
+    }
+  }
+
+  /** 仅服务器明确成功且目标仍一致时记录回执，下次启动补试其余目标。 */
+  private async refreshTokenBindings(context: common.Context | null): Promise<boolean> {
     const ctx: common.Context | null = this.resolveContext(context);
     if (!ctx) {
       return false;
@@ -168,27 +191,49 @@ export class DeviceRegisterService {
       return false;
     }
     const cached: string = await PreferencesUtil.getString(ctx, PreferencesUtil.KEY_DEVICE_TOKEN, '');
-    if (freshToken === cached) {
+    const changed: boolean = freshToken !== cached;
+    // 普通注册仍读取该缓存；写入失败时不发起重绑，防止其它注册继续使用旧 Token。
+    if (changed && !await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_DEVICE_TOKEN, freshToken)) {
+      hilog.warn(DOMAIN, TAG, 'refreshTokenIfNeeded：Token 缓存保存失败，保留重绑待办');
       return false;
     }
-    hilog.info(DOMAIN, TAG, 'refreshTokenIfNeeded：检测到 device_token 变更，更新缓存并重绑各 server');
-    await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_DEVICE_TOKEN, freshToken);
 
     // 对所有已保存 deviceKey 的 server 逐个还原（新 token + 旧 device_key）
     try {
       await ServerManager.getInstance().ensureLoaded();
-      const servers: ServerEntry[] = ServerManager.getInstance().getList();
+      // 复制字符串快照，不能持有可能被设置页原地修改的 ServerEntry。
+      const servers: DeviceTokenBinding[] = ServerManager.getInstance().getList().map((s: ServerEntry) => {
+        const target: DeviceTokenBinding = new DeviceTokenBinding();
+        target.serverId = s.id;
+        target.baseURL = s.baseURL;
+        target.deviceKey = s.deviceKey;
+        target.token = freshToken;
+        return target;
+      });
+      let bindings: DeviceTokenBinding[] = await this.loadTokenBindings(ctx);
       for (let i = 0; i < servers.length; i++) {
-        const s: ServerEntry = servers[i];
+        const s: DeviceTokenBinding = servers[i];
         if (!s.deviceKey || s.deviceKey.length === 0) {
           continue;
         }
+        if (!this.isCurrentTokenTarget(s) || bindings.some((binding: DeviceTokenBinding) =>
+          this.sameTokenTarget(binding, s) && binding.token === freshToken)) continue;
         try {
-          const k: string | null = await this.doRegisterWithBaseURL(s.baseURL, s.deviceKey);
+          // 固定本轮 Token，不因请求期间缓存变化而错误确认另一个 Token。
+          const k: string | null = await this.doRegisterWithBaseURL(s.baseURL, s.deviceKey, '', freshToken);
+          if (k === s.deviceKey && this.isCurrentTokenTarget(s)) {
+            bindings = bindings.filter((binding: DeviceTokenBinding) =>
+              this.isCurrentTokenTarget(binding) && !this.sameTokenTarget(binding, s));
+            bindings.push(s);
+            // 每成功一个就保存，后续服务器失败或进程退出不丢已完成进度。
+            if (!await PreferencesUtil.putString(ctx, KEY_DEVICE_TOKEN_BINDINGS, JSON.stringify(bindings))) {
+              hilog.warn(DOMAIN, TAG, 'refreshTokenIfNeeded：重绑回执保存失败，下次可能重复确认');
+            }
+          }
           hilog.info(
             DOMAIN, TAG,
             'refreshTokenIfNeeded：重绑 server=%{public}s 结果=%{public}s',
-            s.baseURL, k ? '成功' : '失败'
+            s.baseURL, k === s.deviceKey && this.isCurrentTokenTarget(s) ? '成功' : '失败或目标已变化'
           );
         } catch (err) {
           hilog.warn(DOMAIN, TAG, 'refreshTokenIfNeeded：重绑 server=%{public}s 异常：%{public}s', s.baseURL,
@@ -198,7 +243,43 @@ export class DeviceRegisterService {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'refreshTokenIfNeeded：重绑流程异常：%{public}s', String(err));
     }
-    return true;
+    return changed;
+  }
+
+  /** 损坏或旧版缺省回执按未确认处理，不能由 Token 缓存推断成功。 */
+  private async loadTokenBindings(context: common.Context): Promise<DeviceTokenBinding[]> {
+    try {
+      const raw: Object[] = JSON.parse(await PreferencesUtil.getString(context, KEY_DEVICE_TOKEN_BINDINGS, '[]')) as Object[];
+      if (!(raw instanceof Array)) return [];
+      const bindings: DeviceTokenBinding[] = [];
+      for (let i: number = 0; i < raw.length; i++) {
+        const value: Object = raw[i];
+        if (!value || typeof value !== 'object' || value instanceof Array) continue;
+        const record: Record<string, Object> = value as Record<string, Object>;
+        if (typeof record['serverId'] !== 'string' || typeof record['baseURL'] !== 'string' ||
+          typeof record['deviceKey'] !== 'string' || typeof record['token'] !== 'string') continue;
+        const binding: DeviceTokenBinding = new DeviceTokenBinding();
+        binding.serverId = record['serverId'] as string;
+        binding.baseURL = record['baseURL'] as string;
+        binding.deviceKey = record['deviceKey'] as string;
+        binding.token = record['token'] as string;
+        bindings.push(binding);
+      }
+      return bindings;
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  /** 成功回执不能跨服务地址、设备 Key 或服务器条目复用。 */
+  private sameTokenTarget(left: DeviceTokenBinding, right: DeviceTokenBinding): boolean {
+    return left.serverId === right.serverId && left.baseURL === right.baseURL && left.deviceKey === right.deviceKey;
+  }
+
+  /** 请求前后均检查当前目标，防止迟到响应确认已被修改／删除的服务。 */
+  private isCurrentTokenTarget(binding: DeviceTokenBinding): boolean {
+    return ServerManager.getInstance().getList().some((server: ServerEntry) =>
+      server.id === binding.serverId && server.baseURL === binding.baseURL && server.deviceKey === binding.deviceKey);
   }
 
   /** 失败原因按目标快照隔离，旧服务器或旧 Key 的结果不能覆盖当前诊断。 */
@@ -333,13 +414,13 @@ export class DeviceRegisterService {
     }
     await PreferencesUtil.delete(ctx, PreferencesUtil.KEY_DEVICE_KEY);
     await PreferencesUtil.delete(ctx, PreferencesUtil.KEY_DEVICE_TOKEN);
+    await PreferencesUtil.delete(ctx, KEY_DEVICE_TOKEN_BINDINGS);
     hilog.info(DOMAIN, TAG, '本地注册信息已清除');
   }
 
   // 启动时检测 Push token 是否变更：
   // 每次启动都调用 tokenProvider 获取最新 token，与缓存比对。
-  // 若变更：更新缓存，并对所有已保存 deviceKey 的 server 逐个"还原"注册，
-  // 把新 token 与已有 device_key 重新绑定（否则推送会静默失效）。
+  // 逐个确认当前 Token 与已有 device_key 的成功回执；失败目标在下次启动重试。
 
   // 解析 context：优先入参，否则回退全局 AppContextStore（与 ServerManager 一致）
   private resolveContext(ctx: common.Context | null): common.Context | null {
@@ -488,9 +569,10 @@ export class DeviceRegisterService {
   }
 
   // 带指定 baseURL 的注册（原 doRegister 硬编码用 ServerManager 全局 URL，这里直接用入参）
-  private async doRegisterWithBaseURL(baseURL: string, deviceKey?: string, taskKey: string = ''): Promise<string | null> {
+  private async doRegisterWithBaseURL(baseURL: string, deviceKey?: string, taskKey: string = '',
+    tokenOverride: string = ''): Promise<string | null> {
     try {
-      let deviceToken: string = await PreferencesUtil.getString(
+      let deviceToken: string = tokenOverride || await PreferencesUtil.getString(
         this.resolveContext(null) as common.Context, PreferencesUtil.KEY_DEVICE_TOKEN, ''
       );
       if (!deviceToken || deviceToken.length === 0) {

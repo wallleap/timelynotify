@@ -75,6 +75,7 @@ TODO:
 - 大量待同步通知按每页最多 100 条拉取，并在本地数据库中整页事务提交；成功后才清理该页远端副本。每页提交后列表和「已处理 N 条」进度会更新；「全部」视图最多同时同步 2 个服务器。中断或写入失败时，尚未清理的远端通知会在下次进入或轮询时重试；密钥缺失、解密失败或解密后本地通知发布失败时保留远端密文并提示检查配置。手动删除解密失败的通知时，会先核对服务器当前持久化实例 ID，再清理其远端密文；无法确认实例或远端删除失败的条目留在本地供重试。自动复制只保留本轮最新候选，不缓存整批通知
 - 同步由应用前台生命周期管理：离开通知页、切到「服务」「我的」或其它应用内页面时仍会完成当前同步；进入系统后台后暂停后续分页与轮询，回前台自动续拉。正常服务器在通知 Tab 约每 3 秒、其它 Tab 约每 15 秒轮询；失败服务器各自按 15 秒至 5 分钟退避自动重试，改动该服务器配置后立即重试，下拉刷新可主动重试全部。错误 Banner 保留到对应服务器同步成功或被删除；没有实际处理通知的连接探测不显示全局同步进度。同步失败的远端副本保留以待重试。
 - 通知页的“加载中”仅覆盖本地初始化；本地数据读取完成后立即展示缓存，无缓存时单独提示“正在连接服务器”，不等待整轮同步才结束页面加载。首次未注册的服务也参加同步重试，注册或获取推送标识失败会显示可重试错误，不当作“暂无通知”；Ability 启动与同步注册共享目标任务。推送标识获取限等 10 秒；HTTP 请求默认总时限 10 秒，到限主动终止并释放请求，显式放宽读取时限时同步放宽总时限。域名解析、连接、超时、安全连接校验及 HTTP/2 错误保留分类和系统错误码，新增诊断日志仅记错误码与耗时。验证旧设备 Key 遇到连接失败时保留原 Key，只有明确不存在才尝试还原；注册期间改动地址或 Key 时丢弃旧结果。
+- 启动时获取 Push Token，并按“服务器 ID＋地址＋设备 Key”检查成功重绑记录；Token 缓存相同也会补试没有成功记录的目标。POST 使用本轮获取的 Token，只有返回原设备 Key 且当前目标未变化时才记录成功；每个目标单独保存进度，失败不影响其它服务。下次启动只补试未确认目标，Token 再次变化后重新确认；首次升级因没有记录会为已有服务补做一次重绑，无设备 Key 的服务仍走原注册流程。并发启动检查合并为一轮；Token 缓存保存失败时本轮不重绑，成功回执保存失败最多导致重复确认。清除注册信息时同步清除回执。本次不增加轮询或回前台的重绑入口，失败目标在下次应用启动时重试；回执仅表示本机已成功请求，不检测其它设备随后还原同一 Key 的情况。
 - 本地历史按服务端返回的数据库实例 ID、`device_key` 与数字消息 ID 共同标识；服务器重建数据库后即使数字 ID 重复，也不会覆盖旧通知或误打开另一条详情。旧版服务器没有实例 ID 时仍可同步，按服务器配置隔离新缓存。升级前已保存的旧通知继续保留；若同一个旧 `device_key` 曾属于多个服务器，来源无法判定的旧记录仅在「全部」视图显示，不误归入单服务器。
 - 加密配置按服务器分别保存在 Harmony 客户端；Key 可明文输入或点击重置图标安全随机生成，并使用 Asset Store 安全存储、禁止设备/云同步，普通
   Preferences 只保存非敏感配置。生成的新 Key 在保存前仅为候选值；保存变更过的 Key、算法或模式时会提醒先备份旧 Key
@@ -125,10 +126,11 @@ TODO:
          ├─ 注入 tokenProvider (pushService.getToken)
          ├─ ① refreshTokenIfNeeded()
          │     ├─ getToken() 与缓存 KEY_DEVICE_TOKEN 比对
-         │     ├─ 相同 → 跳过
-         │     └─ 变更 → 更新缓存
-         │            └─ 遍历所有有 deviceKey 的 server
-         │                 └─ 逐个"还原"注册（新 token + 旧 key 重绑）
+         │     ├─ 变更 → 更新缓存（失败则本轮不重绑）
+         │     └─ 无论是否变更 → 检查各目标的成功回执
+         │            └─ 有 deviceKey 且未确认当前 token 的 server
+         │                 └─ POST 重绑 → 核对原 key 和当前目标 → 保存成功回执
+         │                      └─ 失败 → 下次启动继续补试
          ├─ ② ensureRegistered()
          │     ├─ 全局 KEY_DEVICE_KEY 有缓存 → 直接用
          │     └─ 无缓存 → doRegister()（无 key 注册）
@@ -221,6 +223,7 @@ TODO:
   Preferences (timelynotify_prefs)
     ├─ device_key                    全局 key（旧链路兼容，ensureRegistered 缓存）
     ├─ device_token                  Push token（refreshTokenIfNeeded 比对基准）
+    ├─ device_token_bindings         [{serverId,baseURL,deviceKey,token}]（本机成功重绑回执）
     ├─ server_list_json              [{id,name,baseURL,isBuiltIn,deviceKey,clientToken}]（仅自定义）
     ├─ server_builtin_device_keys    {builtinId: deviceKey}（内置 key 专用）
     ├─ server_builtin_client_tokens  {builtinId: clientToken}（内置 token 专用）
@@ -241,14 +244,14 @@ TODO:
     └─ timelynotify.encryption.version.{JSON.stringify([serverId,keyRef])}  新 Key 独立别名
 ```
 
-解密配置的本地回归测试直接转译实际服务源码并模拟 Asset Store 与 Preferences 的内存／磁盘状态，覆盖保存失败、恢复失败、重启、并发、迁移及清理失败。使用现有 DevEco/OHPM 自带的 TypeScript，不另装依赖：
+解密配置与 Token 重绑的本地回归测试直接转译实际服务源码，模拟 Preferences 内存／磁盘、Asset Store 或注册 HTTP 响应，覆盖保存失败、恢复失败、重启、并发、迁移、清理及部分服务器重绑失败。使用现有 DevEco/OHPM 自带的 TypeScript，不另装依赖：
 
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
-  node --test scripts/encryption-config.test.cjs
+  node --test scripts/encryption-config.test.cjs scripts/device-token-bindings.test.cjs
 ```
 
-其它环境将 `TYPESCRIPT_PATH` 指向已有 TypeScript 的入口。该测试不替代真机 Asset Store、设备锁定／解锁及实际存储故障验证。
+其它环境将 `TYPESCRIPT_PATH` 指向已有 TypeScript 的入口。该测试不替代真机 Asset Store、设备锁定／解锁、实际存储故障及 Push Kit 端到端投递验证。
 
 ## 文档仓库
 
