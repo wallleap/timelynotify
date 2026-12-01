@@ -587,20 +587,37 @@ export class ServerManager {
     });
   }
 
-  // 更新指定 server 的 client token 并持久化。空串 = 清除自定义（恢复内置默认）。context 可传 null
+  /** 保持原有 void 接口；写盘失败以异常返回，调用方不得继续报告成功。 */
   async updateServerClientToken(context: common.Context | null, serverId: string,
     clientToken: string): Promise<void> {
+    const saved: boolean = await this.serializePersistence(() =>
+      this.commitServerClientToken(context, serverId, clientToken));
+    if (!saved) throw new Error('Client Token 保存失败');
+  }
+
+  /** 空串表示清除自定义 Token；保存确认前保留原运行时鉴权配置。 */
+  private async commitServerClientToken(context: common.Context | null, serverId: string,
+    clientToken: string): Promise<boolean> {
     const ctx: common.Context | null = resolveContext(context);
+    if (!await this.restorePendingPartitionWrites(ctx)) return false;
     const entry: ServerEntry | null = this.findById(serverId);
-    if (entry) {
-      const changed: boolean = entry.clientToken !== clientToken;
-      entry.clientToken = clientToken;
-      await this.persist(ctx);
-      hilog.info(DOMAIN, TAG, '已更新 client_token：serverId=%{public}s', serverId);
-      if (changed) {
-        this.emitChange();
-      }
+    if (!entry) return false;
+    const previousToken: string = entry.clientToken;
+    const baseURL: string = entry.baseURL;
+    const storageKey: string = entry.isBuiltIn ? ServerManager.KEY_BUILTIN_CLIENT_TOKENS :
+      PreferencesUtil.KEY_SERVER_LIST_JSON;
+    const previousJson: string = entry.isBuiltIn ? this.builtinClientTokensJson() : this.customServersJson();
+    const candidateJson: string = entry.isBuiltIn ? this.builtinClientTokensJson(serverId, clientToken) :
+      this.customServersJson(serverId, undefined, clientToken);
+    if (!await PreferencesUtil.putString(ctx, storageKey, candidateJson)) {
+      this.pendingPartitionRestores.set(storageKey, previousJson);
+      await this.restorePendingPartitionWrites(ctx);
+      return false;
     }
+    if (this.findById(serverId) !== entry || entry.baseURL !== baseURL || entry.clientToken !== previousToken) return false;
+    entry.clientToken = clientToken;
+    if (previousToken !== clientToken) this.emitChange();
+    return true;
   }
 
   // 给页面显示用：host[:port] 短名

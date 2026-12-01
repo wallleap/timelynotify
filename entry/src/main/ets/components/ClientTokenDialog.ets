@@ -24,6 +24,8 @@ export struct ClientTokenDialog {
     offset: { dx: 0, dy: 0 },
   });
   @State inputToken: string = '';
+  // 同一份输入只允许一个保存任务，失败后保留输入供用户重试。
+  @State saving: boolean = false;
 
   // 拉取当前已保存的 token 预填
   getInitToken: () => string = () => '';
@@ -70,6 +72,7 @@ export struct ClientTokenDialog {
       // 密码样式输入框：全程掩码显示，无查看明文入口（与密码体验一致）
       TextInput({ placeholder: $r('app.string.clitoken_input_placeholder'), text: this.inputToken })
         .type(InputType.Password)
+        .enabled(!this.saving)
         .width('100%')
         .height(42)
         .backgroundColor($r('app.color.color_bg_input_glass'))
@@ -97,6 +100,7 @@ export struct ClientTokenDialog {
           .fontSize(14)
           .backgroundColor($r('app.color.color_brand'))
           .borderRadius(8)
+          .enabled(!this.saving)
           .onClick(() => {
             this.save();
           });
@@ -135,16 +139,26 @@ export struct ClientTokenDialog {
   }
 
   private async save(): Promise<void> {
+    if (this.saving) return;
     const token: string = this.inputToken.trim();
-    const ok: boolean = this.saveToken
-      ? await this.saveToken(token)
-      : await NotifyMessageService.getInstance().setClientToken(null, token);
-    this.close();
-    if (ok) {
-      showToast(this.getUIContext(), $r('app.string.clitoken_toast_saved'), 1200);
-      this.onSaved();
-    } else {
-      showToast(this.getUIContext(), $r('app.string.clitoken_toast_save_failed'));
+    this.saving = true;
+    let ok: boolean = false;
+    try {
+      ok = this.saveToken
+        ? await this.saveToken(token)
+        : await NotifyMessageService.getInstance().setClientToken(null, token);
+    } catch (_err) {
+      // 统一处理管理器拒绝和自定义回调异常，不输出可能包含 Token 的错误正文。
+      hilog.warn(DOMAIN, TAG, 'Token 保存失败');
+    } finally {
+      this.saving = false;
     }
+    if (!ok) {
+      showToast(this.getUIContext(), $r('app.string.clitoken_toast_save_failed'));
+      return;
+    }
+    this.close();
+    showToast(this.getUIContext(), $r('app.string.clitoken_toast_saved'), 1200);
+    this.onSaved();
   }
 }
