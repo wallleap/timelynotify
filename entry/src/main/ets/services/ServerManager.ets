@@ -153,7 +153,7 @@ export class ServerManager {
   // Key 提交与整份配置保存共享队列；快照在执行时生成，避免后续保存覆写已确认的 Key。
   private persistenceQueue: Promise<void> = Promise.resolve();
   // put 后 flush 失败可能留下新内存值，恢复成功前阻止队列内的后续配置写入。
-  private pendingKeyRestores: Map<string, string> = new Map<string, string>();
+  private pendingPartitionRestores: Map<string, string> = new Map<string, string>();
 
   private constructor() {
     this.ready = new Promise<void>((resolve) => {
@@ -348,19 +348,20 @@ export class ServerManager {
       this.viewAllMode = savedViewAllMode !== 'false';
       // 迁移：旧版全局 client_token → 当前 server 的 per-server clientToken
       // 旧版所有 server 共享一个全局 token，迁移到当前 server（用户正在使用的那个）；
-      // 其余 server 留空走内置默认。迁移后清除全局 key，避免重复迁移
+      // 其余 server 留空走内置默认。仅目标保存成功或已有独立 Token 时清理旧值。
       const legacyGlobalToken: string =
         await PreferencesUtil.getString(ctx, PreferencesUtil.KEY_CLIENT_TOKEN, '');
       if (legacyGlobalToken && legacyGlobalToken.trim().length > 0) {
         const cur: ServerEntry | null = this.findById(this.currentId);
-        if (cur && (!cur.clientToken || cur.clientToken.trim().length === 0)) {
-          cur.clientToken = legacyGlobalToken.trim();
-          hilog.info(DOMAIN, TAG, '迁移旧版全局 client_token 到当前 server：id=%{public}s', this.currentId);
-          await this.persist(ctx);
+        if (cur) {
+          const canCleanup: boolean = cur.clientToken.trim().length > 0 ||
+            await this.migrateLegacyClientToken(ctx, cur.id, legacyGlobalToken.trim());
+          if (canCleanup) {
+            await PreferencesUtil.delete(ctx, PreferencesUtil.KEY_CLIENT_TOKEN);
+          } else {
+            hilog.warn(DOMAIN, TAG, '旧版 client_token 迁移未保存，保留旧值供下次启动重试');
+          }
         }
-        // 无论是否写入 per-server，都清除旧全局 key（trim 后非空才算配置过，避免重复迁移）
-        await PreferencesUtil.delete(ctx, PreferencesUtil.KEY_CLIENT_TOKEN);
-        hilog.info(DOMAIN, TAG, '已清除旧版全局 client_token');
       }
       this.hasLoaded = true;
       hilog.info(
@@ -518,7 +519,7 @@ export class ServerManager {
   private async commitServerDeviceKey(context: common.Context | null, serverId: string,
     deviceKey: string): Promise<boolean> {
     const ctx: common.Context | null = resolveContext(context);
-    if (!await this.restorePendingKeyWrites(ctx)) return false;
+    if (!await this.restorePendingPartitionWrites(ctx)) return false;
     const entry: ServerEntry | null = this.findById(serverId);
     if (!entry) return false;
     const previousKey: string = entry.deviceKey;
@@ -537,8 +538,8 @@ export class ServerManager {
     const candidateJson: string = entry.isBuiltIn ? this.builtinDeviceKeysJson(serverId, deviceKey) :
       this.customServersJson(serverId, deviceKey);
     if (!await PreferencesUtil.putString(ctx, storageKey, candidateJson)) {
-      this.pendingKeyRestores.set(storageKey, previousJson);
-      await this.restorePendingKeyWrites(ctx);
+      this.pendingPartitionRestores.set(storageKey, previousJson);
+      await this.restorePendingPartitionWrites(ctx);
       return false;
     }
     // 设置页可能在写盘期间删除目标；这种迟到提交不能作为当前注册成功交付。
@@ -557,6 +558,33 @@ export class ServerManager {
   getCurrentClientToken(): string {
     const cur: ServerEntry | null = this.findById(this.currentId);
     return cur ? cur.clientToken : '';
+  }
+
+  /** 旧 Token 迁移只提交所属分区；失败不改变运行时值，也不能删除唯一的旧配置。 */
+  private async migrateLegacyClientToken(context: common.Context | null, serverId: string,
+    clientToken: string): Promise<boolean> {
+    return this.serializePersistence(async (): Promise<boolean> => {
+      if (!await this.restorePendingPartitionWrites(context)) return false;
+      const entry: ServerEntry | null = this.findById(serverId);
+      if (!entry) return false;
+      // 排队期间新配置已存在时保持用户配置优先，不用旧值覆盖。
+      if (entry.clientToken.trim().length > 0) return true;
+      const previousToken: string = entry.clientToken;
+      const storageKey: string = entry.isBuiltIn ? ServerManager.KEY_BUILTIN_CLIENT_TOKENS :
+        PreferencesUtil.KEY_SERVER_LIST_JSON;
+      const previousJson: string = entry.isBuiltIn ? this.builtinClientTokensJson() : this.customServersJson();
+      const candidateJson: string = entry.isBuiltIn ? this.builtinClientTokensJson(serverId, clientToken) :
+        this.customServersJson(serverId, undefined, clientToken);
+      if (!await PreferencesUtil.putString(context, storageKey, candidateJson)) {
+        this.pendingPartitionRestores.set(storageKey, previousJson);
+        await this.restorePendingPartitionWrites(context);
+        return false;
+      }
+      // 目标被删除或 Token 已改变时，不把旧配置的迁移当作当前目标成功。
+      if (this.findById(serverId) !== entry || entry.clientToken !== previousToken) return false;
+      entry.clientToken = clientToken;
+      return true;
+    });
   }
 
   // 更新指定 server 的 client token 并持久化。空串 = 清除自定义（恢复内置默认）。context 可传 null
@@ -775,20 +803,20 @@ export class ServerManager {
   }
 
   /** 队列内先恢复未确认值，再继续后续保存；其它服务的 Preferences 写入不受本队列控制。 */
-  private async restorePendingKeyWrites(context: common.Context | null): Promise<boolean> {
-    const keys: string[] = Array.from(this.pendingKeyRestores.keys());
+  private async restorePendingPartitionWrites(context: common.Context | null): Promise<boolean> {
+    const keys: string[] = Array.from(this.pendingPartitionRestores.keys());
     for (let i: number = 0; i < keys.length; i++) {
-      const value: string | undefined = this.pendingKeyRestores.get(keys[i]);
+      const value: string | undefined = this.pendingPartitionRestores.get(keys[i]);
       if (value !== undefined) {
         if (!await PreferencesUtil.putString(context, keys[i], value)) return false;
-        this.pendingKeyRestores.delete(keys[i]);
+        this.pendingPartitionRestores.delete(keys[i]);
       }
     }
     return true;
   }
 
   /** 构造候选 JSON，不修改外部正在读取的 ServerEntry。 */
-  private customServersJson(serverId: string = '', deviceKey: string = ''): string {
+  private customServersJson(serverId: string = '', deviceKey?: string, clientToken?: string): string {
     const customs: ServerEntryJson[] = [];
     for (let i = 0; i < this.servers.length; i++) {
       const s: ServerEntry = this.servers[i];
@@ -798,8 +826,8 @@ export class ServerManager {
         j.name = s.name;
         j.baseURL = s.baseURL;
         j.isBuiltIn = false;
-        j.deviceKey = s.id === serverId ? deviceKey : s.deviceKey;
-        j.clientToken = s.clientToken;
+        j.deviceKey = s.id === serverId && deviceKey !== undefined ? deviceKey : s.deviceKey;
+        j.clientToken = s.id === serverId && clientToken !== undefined ? clientToken : s.clientToken;
         customs.push(j);
       }
     }
@@ -826,21 +854,26 @@ export class ServerManager {
   /** 其它配置操作保留原契约，但与 Key 提交按序生成和写入当前快照。 */
   private async persistCurrentState(context: common.Context | null): Promise<void> {
     const ctx: common.Context | null = resolveContext(context);
-    if (!await this.restorePendingKeyWrites(ctx)) return;
+    if (!await this.restorePendingPartitionWrites(ctx)) return;
     await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_LIST_JSON, this.customServersJson());
     await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_CURRENT_ID, this.currentId);
     await PreferencesUtil.putString(ctx, ServerManager.KEY_BUILTIN_DEVICE_KEYS, this.builtinDeviceKeysJson());
-    // 持久化内置 server 的 clientToken 映射（仅非空项）
+    await PreferencesUtil.putString(ctx, ServerManager.KEY_BUILTIN_CLIENT_TOKENS, this.builtinClientTokensJson());
+    // 持久化已删除的内置 id 列表
+    await PreferencesUtil.putString(ctx, ServerManager.KEY_DELETED_BUILTIN, JSON.stringify(this.deletedBuiltInIds));
+  }
+
+  /** 内置 Token 仍使用原映射；迁移候选不提前修改运行时条目。 */
+  private builtinClientTokensJson(serverId: string = '', clientToken?: string): string {
     const builtinTokens: Record<string, string> = {};
     for (let i = 0; i < this.servers.length; i++) {
       const s: ServerEntry = this.servers[i];
-      if (s.isBuiltIn && s.clientToken && s.clientToken.length > 0) {
-        builtinTokens[s.id] = s.clientToken;
+      const token: string = s.id === serverId && clientToken !== undefined ? clientToken : s.clientToken;
+      if (s.isBuiltIn && token.length > 0) {
+        builtinTokens[s.id] = token;
       }
     }
-    await PreferencesUtil.putString(ctx, ServerManager.KEY_BUILTIN_CLIENT_TOKENS, JSON.stringify(builtinTokens));
-    // 持久化已删除的内置 id 列表
-    await PreferencesUtil.putString(ctx, ServerManager.KEY_DELETED_BUILTIN, JSON.stringify(this.deletedBuiltInIds));
+    return JSON.stringify(builtinTokens);
   }
 
   private findById(id: string): ServerEntry | null {

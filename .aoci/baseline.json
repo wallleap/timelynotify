@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-01T23:24:07Z",
+  "updated_at": "2026-12-01T23:31:47Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -87,9 +87,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "535525a185a281d929fbb3baafc16f64d0291af3c992c6f5304e53a2328744bb",
-      "size": 59483,
-      "normalized_sha256": "535525a185a281d929fbb3baafc16f64d0291af3c992c6f5304e53a2328744bb"
+      "sha256": "dffd24a75337c1944ab04f1b73e8d055e2dbc4fc6806158e9da078b6bf0a8560",
+      "size": 60200,
+      "normalized_sha256": "dffd24a75337c1944ab04f1b73e8d055e2dbc4fc6806158e9da078b6bf0a8560"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "3ffca52d33f8f22874f978d856f231f68787a4bf68d32377ba02ae113a90317e",
-      "size": 58172,
-      "normalized_sha256": "3ffca52d33f8f22874f978d856f231f68787a4bf68d32377ba02ae113a90317e"
+      "sha256": "04dce64bc1f66550e91bb94d98b05ebc7003edc70caf3653febac8334e913898",
+      "size": 58636,
+      "normalized_sha256": "04dce64bc1f66550e91bb94d98b05ebc7003edc70caf3653febac8334e913898"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -657,9 +657,9 @@
     },
     "entry/src/main/ets/services/ServerManager.ets": {
       "role": "index",
-      "sha256": "8266d3f5b2d3fb8f50d87a5bb9e0514087692c660f5cfb64acb20eab733e351c",
-      "size": 36166,
-      "normalized_sha256": "8266d3f5b2d3fb8f50d87a5bb9e0514087692c660f5cfb64acb20eab733e351c"
+      "sha256": "eae0aea7ef1be4d73b21cf61abeb17910cd718369aed90878f59c527a25a2f2f",
+      "size": 38082,
+      "normalized_sha256": "eae0aea7ef1be4d73b21cf61abeb17910cd718369aed90878f59c527a25a2f2f"
     },
     "entry/src/main/ets/services/ThemeService.ets": {
       "role": "index",
@@ -1535,6 +1535,12 @@
       "role": "observe",
       "sha256": "6fbb2fa122c5b14b1e8aa818657a3a31a7f22144aac22e21e57288defa6b66ea",
       "size": 17416
+    },
+    "scripts/client-token-migration.test.cjs": {
+      "role": "index",
+      "sha256": "d1b5038e9b2f07c8b1ceb91b62c7ffb3434c439a1f0713a1f627ad61b186e409",
+      "size": 10038,
+      "normalized_sha256": "d1b5038e9b2f07c8b1ceb91b62c7ffb3434c439a1f0713a1f627ad61b186e409"
     },
     "scripts/device-token-bindings.test.cjs": {
       "role": "index",

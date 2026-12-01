@@ -77,7 +77,8 @@ TODO:
 - 通知页的“加载中”仅覆盖本地初始化；本地数据读取完成后立即展示缓存，无缓存时单独提示“正在连接服务器”，不等待整轮同步才结束页面加载。首次未注册的服务也参加同步重试，注册或获取推送标识失败会显示可重试错误，不当作“暂无通知”；Ability 启动与同步注册共享目标任务。推送标识获取限等 10 秒；HTTP 请求默认总时限 10 秒，到限主动终止并释放请求，显式放宽读取时限时同步放宽总时限。域名解析、连接、超时、安全连接校验及 HTTP/2 错误保留分类和系统错误码，新增诊断日志仅记错误码与耗时。验证旧设备 Key 遇到连接失败时保留原 Key，只有明确不存在才尝试还原；注册期间改动地址或 Key 时丢弃旧结果。
 - 启动时获取 Push Token，并按“服务器 ID＋地址＋设备 Key”检查成功重绑记录；Token 缓存相同也会补试没有成功记录的目标。POST 使用本轮获取的 Token，只有返回原设备 Key 且当前目标未变化时才记录成功；每个目标单独保存进度，失败不影响其它服务。下次启动只补试未确认目标，Token 再次变化后重新确认；首次升级因没有记录会为已有服务补做一次重绑，无设备 Key 的服务仍走原注册流程。并发启动检查合并为一轮；Token 缓存保存失败时本轮不重绑，成功回执保存失败最多导致重复确认。清除注册信息时同步清除回执。本次不增加轮询或回前台的重绑入口，失败目标在下次应用启动时重试；回执仅表示本机已成功请求，不检测其它设备随后还原同一 Key 的情况。
 - 本地历史按服务端返回的数据库实例 ID、`device_key` 与数字消息 ID 共同标识；服务器重建数据库后即使数字 ID 重复，也不会覆盖旧通知或误打开另一条详情。旧版服务器没有实例 ID 时仍可同步，按服务器配置隔离新缓存。升级前已保存的旧通知继续保留；若同一个旧 `device_key` 曾属于多个服务器，来源无法判定的旧记录仅在「全部」视图显示，不误归入单服务器。
-- 设备 Key 更新先保留旧历史归属，再保存候选身份；仅写盘成功后更新运行时 Key、发布变更并更新解密配置关联，保存方法返回明确结果。同 Key 也重新确认写盘；两个注册入口均检查结果，失败不交付新 Key、不更新全局兼容缓存。注册请求固定原目标，等待期间切换当前服务不会把响应 Key 保存到另一台服务。存储格式保持不变：内置 Key 单独保存，自定义 Key 仍随自定义列表保存。Key 提交与原有整份配置保存共用进程内队列，后续快照在执行时生成，避免写回旧 Key；失败会尝试恢复原分区，恢复未成功时队列内后续保存先重试恢复。本队列不控制其它服务对 Preferences 的写入，也不保证写入和恢复均失败后中断进程时磁盘已恢复旧值。本项仅修复设备 Key 的保存与交付；添加、删除、重命名、Client Token 及旧 Token 迁移的失败返回语义另行处理。
+- 设备 Key 更新先保留旧历史归属，再保存候选身份；仅写盘成功后更新运行时 Key、发布变更并更新解密配置关联，保存方法返回明确结果。同 Key 也重新确认写盘；两个注册入口均检查结果，失败不交付新 Key、不更新全局兼容缓存。注册请求固定原目标，等待期间切换当前服务不会把响应 Key 保存到另一台服务。存储格式保持不变：内置 Key 单独保存，自定义 Key 仍随自定义列表保存。Key 提交与原有整份配置保存共用进程内队列，后续快照在执行时生成，避免写回旧 Key；失败会尝试恢复原分区，恢复未成功时队列内后续保存先重试恢复。本队列不控制其它服务对 Preferences 的写入，也不保证写入和恢复均失败后中断进程时磁盘已恢复旧值。添加、删除、重命名及手动修改 Client Token 的失败返回语义另行处理。
+- 旧版全局 `client_token` 仅在当前服务器没有独立 Token 时迁移：只写目标所属的原有分区，新位置写盘成功后才更新运行时 Token 并清理旧值；写入失败则尝试恢复原分区、保留旧值，等待下次应用启动重试。没有当前服务器时不清理迁移源；目标已有独立 Token 时以新配置为准，不用旧值覆盖。新位置提交后即使清理旧值失败或进程中断，下次启动也沿用新配置并再次清理旧值。迁移失败不会在本次已完成初始化后循环重试，当前会话可能仍需配置 Token 或重启应用；不新增存储格式、不改设备 Key 或其它服务器 Token。
 - 加密配置按服务器分别保存在 Harmony 客户端；Key 可明文输入或点击重置图标安全随机生成，并使用 Asset Store 安全存储、禁止设备/云同步，普通
   Preferences 只保存非敏感配置。生成的新 Key 在保存前仅为候选值；保存变更过的 Key、算法或模式时会提醒先备份旧 Key
   并同步更新发送端，旧密文不保证继续可解密。服务器暂存 `ciphertext` 和 `iv` 供客户端同步，并向 Harmony 通知栏发送固定安全占位内容，不持有
@@ -238,18 +239,18 @@ TODO:
     ├─ notify_click_open_url         系统通知点击跳转链接（true/false，默认 true）
     ├─ notify_enabled                通知开关
     ├─ first_use_guide_acknowledged   首次空列表引导确认标记（点击“查看使用指南”后保存 true）
-    └─ client_token                  旧版全局 token：仅作迁移源，迁移进 per-server 后删除
+    └─ client_token                  旧版全局 token：迁移成功或目标已有独立 Token 后清理，失败保留
 
   Asset Store（关键资产安全存储，SYNC_TYPE.NEVER）
     ├─ timelynotify.encryption.{serverId}  旧配置固定别名（keyRef 缺省或空串）
     └─ timelynotify.encryption.version.{JSON.stringify([serverId,keyRef])}  新 Key 独立别名
 ```
 
-解密配置、Token 重绑与设备 Key 保存的本地回归测试直接转译实际服务源码，模拟 Preferences 内存／磁盘、Asset Store 或注册 HTTP 响应，覆盖保存失败、恢复失败、重启、并发、迁移、清理、部分服务器重绑失败及注册结果交付。使用现有 DevEco/OHPM 自带的 TypeScript，不另装依赖：
+解密配置、Token 重绑、设备 Key 保存与旧 Client Token 迁移的本地回归测试直接转译实际服务源码，模拟 Preferences 内存／磁盘、Asset Store 或注册 HTTP 响应，覆盖保存失败、恢复失败、重启、并发、迁移、清理、部分服务器重绑失败及注册结果交付。使用现有 DevEco/OHPM 自带的 TypeScript，不另装依赖：
 
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
-  node --test scripts/encryption-config.test.cjs scripts/device-token-bindings.test.cjs scripts/server-device-key.test.cjs
+  node --test scripts/encryption-config.test.cjs scripts/device-token-bindings.test.cjs scripts/server-device-key.test.cjs scripts/client-token-migration.test.cjs
 ```
 
 其它环境将 `TYPESCRIPT_PATH` 指向已有 TypeScript 的入口。该测试不替代真机 Asset Store、设备锁定／解锁、实际存储故障及 Push Kit 端到端投递验证。
