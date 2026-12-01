@@ -5,7 +5,7 @@
 .gitignore[FC5T]: F:排除依赖、构建输出、本地缓存环境与签名材料目录 | R:- | A:- | S:AOCI 主机集成配置仅供本机使用，不纳入版本控制
 AGENTS.md[SG8L]: F:规定 ArkTS 架构、Markdown受控依赖、修改授权、验证、Git 与 AOCI 认知治理规范 | R:- | A:- | S:源码改动须先提供文档并确认；Git提交推送及依赖配置修改需明确授权
 LICENSE[SG4T]: F:声明 MIT 授权、版权保留义务与免责条件 | R:- | A:- | S:-
-README.md[SG7M]: F:说明通知同步交互、Markdown防窥握姿、离线文档、捐赠支付与发布校验和AGC草稿前检 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/DonationService.ets | A:- | S:迁移删远程不可清本地；旧通知缺Markdown不能恢复；全屏防窥不叠文字模糊且签名需ACL；离线文档随包更新，远程图片占位；捐赠实际开放受服务开关及环境约束
+README.md[SG7M]: F:说明通知同步交互、防窥Markdown离线文档、密钥引用持久化及发布校验和AGC草稿前检 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets | A:- | S:迁移删远程不清本地；旧通知缺Markdown不能恢复；防窥签名需ACL；文档随包更新远程图占位；回退须保留keyRef读取，密钥清理失败可留无引用资产
 SERVER_API.md[SN8L]: F:定义推送与Markdown双平台处理、设备注册、消息删除流水及服务运维接口 | R:code:entry/src/main/ets/services/NotifyMessageService.ets | A:HTTP API、鉴权与加密载荷约定 | S:文档通用删除协议消费 ids/purges/reset；本客户端迁移链路另有只消费 extraIds 的约束
 build-profile.json5[FV8T]: F:配置 Harmony 产品、SDK 兼容范围、签名与 entry 模块 | R:code:entry/build-profile.json5,code:AppScope/app.json5 | A:default/release 产品 | S:target26兼容API23；CI剥离本地调试签名后整体重签，不复用本机加密材料
 code-linter.json5[FQ5T]: F:定义 ArkTS lint 范围、性能规则与密码算法安全规则 | R:- | A:files、ignore、ruleSet | S:-
@@ -132,8 +132,8 @@ ClipboardService.ets[IU5T]: F:封装系统纯文本剪贴板写入并返回成�
 DecryptedNotificationService.ets[IM7S]: F:发布解密后的本地通知和精确点击目标，按语言提供缺省标题正文 | R:code:entry/src/main/ets/utils/NotifyIdentity.ets,code:entry/src/main/ets/model/NotifyMessage.ets | A:DecryptedNotificationService.publish | S:稳定id和label避免重试堆叠；仅归档且实例可确认才打开详情，否则只进首页
 DeviceRegisterService.ets[AI8L]: F:获取Push Token并注册验证还原各服务Key，重绑Token及本地化错误反馈 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/utils/HttpUtil.ets,code:entry/src/main/ets/utils/PreferencesUtil.ets | A:ensureRegistered、syncKeyForServer、refreshTokenIfNeeded、getRegistrationError | S:per-server Key为准切Key留历史；任务按目标当前Key重绑意图去重；手动还原强制POST日常有效Key仅校验；Token限等10s，连接失败不还原，400/404才视不存在；快照变或保存失败不交付，还原失败留旧Key
 EncryptedNotificationResendService.ets[DC6T]: F:缓存并持久化归档加密通知的本地重发偏好 | R:code:entry/src/main/ets/utils/PreferencesUtil.ets | A:isEnabled、setEnabled | S:默认关闭；写盘成功才更新内存，非归档通知补发不受此开关影响
-EncryptionConfigService.ets[DS8M]: F:校验生成AES配置，读取迁移旧明文Key并分离安全密钥与元数据，按迁移完成状态限制写入 | R:code:entry/src/main/ets/services/EncryptionKeyStoreService.ets,code:entry/src/main/ets/model/EncryptionConfig.ets | A:get、save、remove、generateKey、updateDeviceKey | S:全部旧Key安全写入且旧明文清理写盘成功后才允许保存清除或更新设备Key；迁移失败仍可读取旧Key但禁止覆盖原配置，不完整读取也禁写，后续可重试；新Key和元数据分步保存仍无事务回滚
-EncryptionKeyStoreService.ets[PS8S]: F:使用 Asset Store 按服务器别名保存读取删除AES密钥 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets | A:get、put、remove | S:禁止同步，首次解锁后可访问；get空串表示不存在，null表示不可用或读取错误
+EncryptionConfigService.ets[DS8M]: F:校验生成AES配置，串行迁移读写并以keyRef协调安全密钥与非敏感元数据 | R:code:entry/src/main/ets/services/EncryptionKeyStoreService.ets,code:entry/src/main/ets/model/EncryptionConfig.ets,code:entry/src/main/ets/utils/PreferencesUtil.ets | A:get、save、remove、generateKey、updateDeviceKey | S:新Key先独立保存，元数据提交后清旧Key；清除先去引用；写失败恢复旧快照，恢复失败留双Key并禁写；迁移未清理禁覆盖；队列与恢复仅进程内；清理失败可留孤立资产，旧格式可读但降级代码须保留keyRef
+EncryptionKeyStoreService.ets[PS8S]: F:使用Asset Store按服务器与可选版本引用创建读取保存删除AES密钥 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets | A:create、get、put、remove | S:create返回UUID引用且冲突拒绝覆盖；空引用精确兼容固定别名并允许迁移覆盖；禁止同步，首次解锁后可访问；get空串为不存在，null为不可用或读取错误
 ExternalLinkService.ets[IU5T]: F:统一路由本站文档至本地阅读页，其余链接至网页，并本地化跳转失败提示 | R:code:entry/src/main/ets/services/LocalDocumentService.ets,code:entry/src/main/ets/pages/SharePage.ets | A:openSharePage、USE_DOCS_URL、PRIVACY_URL | S:文档URL只作身份不触发在线请求；隐私协议仍走网页
 FeedbackService.ets[IU5T]: F:构造本地化版本设备反馈邮件并拉起系统邮件编辑，失败回退复制邮箱 | R:code:entry/src/main/ets/services/ClipboardService.ets | A:sendFeedback、fallbackCopyEmail | S:仅拉起邮件编辑入口，不自动发送
 MessageCacheStore.ets[PD9L]: F:管理通知RDB迁移、事务持久化搜索删除和同步元数据，合并并发初始化并重物化语言占位 | R:code:entry/src/main/ets/model/NotifyMessage.ets,code:entry/src/main/ets/utils/NotifyIdentity.ets | A:upsertMessages、searchLocal、saveMeta、deleteByDeviceIdPairs、loadDecryptionFailuresByPairs | S:device_key实存历史命名空间；整页提交才删远端；排序timestamp/id/device_key；LIKE转义；非归档过期移旧缓存；Markdown补列不清历史游标；失败查询及删除每批500，查询异常阻删除，删除跨批共事务；初始化全部成功才缓存，失败释放可重试，迁移异常上抛
@@ -255,6 +255,7 @@ release.cer[FI6T]: F:保存发布签名验证所用Huawei根CA证书 | R:code:bu
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/scripts/===
 package-local-docs.cjs[XV6S]: F:将固定清单文档编为章节JSON、本地图片和清单，替换远程图片占位并清理派生资源 | R:code:.gitmodules,code:entry/hvigorfile.ts | A:packageLocalDocs、compileDocument、slugify | S:不联网或改子模块；缺源码或本地图即失败；围栏及行内代码保留；仅清理自有local-docs目录，拒绝越界与符号链接
 package-local-docs.test.cjs[TV6T]: F:回归文档锚点、示例保护、远程占位、本地图片去重、缺失越界、增量稳定及资源清理 | R:code:scripts/package-local-docs.cjs | A:node --test | S:临时复制真实文档检查打包，不验证原生Markdown布局或设备运行表现
+encryption-config.test.cjs[TS7M]: F:回归密钥引用提交恢复、旧配置迁移、重启并发和资产清理失败行为 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/EncryptionKeyStoreService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实ArkTS服务并模拟Preferences内存磁盘及Asset，固定虚构Key；使用已有TypeScript，不代表真机存储及锁定行为已验证
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作、错误提示、捐赠协议及语言设置的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:格式化占位须与默认资源及调用参数对应；应用语言服务选择en-US映射本资源目录

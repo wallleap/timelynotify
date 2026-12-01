@@ -12,12 +12,23 @@ const ERROR_NOT_FOUND: number = 24000002;
 // 注解只抑制这一个类中已完成兼容处理的静态多设备告警。
 @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export class EncryptionKeyStoreService {
-  static async get(serverId: string): Promise<string | null> {
+  /** 新 Key 使用独立别名；UUID 冲突时拒绝写入，绝不覆盖已存在的资产。 */
+  static async create(serverId: string, key: string): Promise<string | null> {
+    try {
+      const keyRef: string = util.generateRandomUUID();
+      return await EncryptionKeyStoreService.put(serverId, key, keyRef) ? keyRef : null;
+    } catch (err) {
+      EncryptionKeyStoreService.logFailure('创建', serverId, err);
+      return null;
+    }
+  }
+
+  static async get(serverId: string, keyRef: string = ''): Promise<string | null> {
     if (!EncryptionKeyStoreService.isAvailable()) {
       return null;
     }
     const query: asset.AssetMap = new Map<asset.Tag, asset.Value>();
-    query.set(asset.Tag.ALIAS, EncryptionKeyStoreService.encodeAlias(serverId));
+    query.set(asset.Tag.ALIAS, EncryptionKeyStoreService.encodeAlias(serverId, keyRef));
     query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL);
     try {
       const results: asset.AssetMap[] = await asset.query(query);
@@ -39,16 +50,18 @@ export class EncryptionKeyStoreService {
     }
   }
 
-  static async put(serverId: string, key: string): Promise<boolean> {
+  static async put(serverId: string, key: string, keyRef: string = ''): Promise<boolean> {
     if (!EncryptionKeyStoreService.isAvailable() || key.length === 0) {
       return false;
     }
     const attributes: asset.AssetMap = new Map<asset.Tag, asset.Value>();
-    attributes.set(asset.Tag.ALIAS, EncryptionKeyStoreService.encodeAlias(serverId));
+    attributes.set(asset.Tag.ALIAS, EncryptionKeyStoreService.encodeAlias(serverId, keyRef));
     attributes.set(asset.Tag.SECRET, util.TextEncoder.create('utf-8').encodeInto(key));
     attributes.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
     attributes.set(asset.Tag.SYNC_TYPE, asset.SyncType.NEVER);
-    attributes.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE);
+    // 固定别名仅用于兼容旧配置迁移；版本化 Key 不允许覆盖。
+    attributes.set(asset.Tag.CONFLICT_RESOLUTION, keyRef.length > 0 ?
+      asset.ConflictResolution.THROW_ERROR : asset.ConflictResolution.OVERWRITE);
     try {
       await asset.add(attributes);
       return true;
@@ -58,12 +71,12 @@ export class EncryptionKeyStoreService {
     }
   }
 
-  static async remove(serverId: string): Promise<boolean> {
+  static async remove(serverId: string, keyRef: string = ''): Promise<boolean> {
     if (!EncryptionKeyStoreService.isAvailable()) {
       return false;
     }
     const query: asset.AssetMap = new Map<asset.Tag, asset.Value>();
-    query.set(asset.Tag.ALIAS, EncryptionKeyStoreService.encodeAlias(serverId));
+    query.set(asset.Tag.ALIAS, EncryptionKeyStoreService.encodeAlias(serverId, keyRef));
     try {
       await asset.remove(query);
       return true;
@@ -84,8 +97,11 @@ export class EncryptionKeyStoreService {
     return false;
   }
 
-  private static encodeAlias(serverId: string): Uint8Array {
-    return util.TextEncoder.create('utf-8').encodeInto(`${ALIAS_PREFIX}${serverId}`);
+  private static encodeAlias(serverId: string, keyRef: string): Uint8Array {
+    // 新命名空间使用明确分隔，空引用仍精确命中历史固定别名。
+    const alias: string = keyRef.length > 0 ?
+      `${ALIAS_PREFIX}version.${JSON.stringify([serverId, keyRef])}` : `${ALIAS_PREFIX}${serverId}`;
+    return util.TextEncoder.create('utf-8').encodeInto(alias);
   }
 
   private static errorCode(err: Object): number {

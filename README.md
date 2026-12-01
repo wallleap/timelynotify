@@ -80,6 +80,7 @@ TODO:
   Preferences 只保存非敏感配置。生成的新 Key 在保存前仅为候选值；保存变更过的 Key、算法或模式时会提醒先备份旧 Key
   并同步更新发送端，旧密文不保证继续可解密。服务器暂存 `ciphertext` 和 `iv` 供客户端同步，并向 Harmony 通知栏发送固定安全占位内容，不持有
   Key、不解密明文
+- 更换解密 Key 时先创建独立的安全资产，再一次保存算法、模式与 `keyRef`，保存成功后才删除旧资产；清除配置也先删除引用再清理资产。配置写入失败会尝试恢复旧快照，恢复失败时在当前进程保留旧快照、阻止继续写入并保留两份 Key，直到恢复成功；即使此时重启，磁盘上的旧／新配置仍各有匹配的 Key。旧固定别名和旧明文配置仍可读取；旧明文迁移及清理未完成时禁止覆盖配置。配置读写与迁移在同一进程内串行执行，避免并发丢失其它服务器配置；不承诺跨进程事务。资产清理失败或中途退出可能留下未引用资产，不影响已提交配置的读取。回退代码时须保留 `keyRef` 读取能力，旧版本无法读取新引用格式。
 - 通知原始数据携带 `ciphertext` 时，客户端先解密再落库：本地同时保存解密明文、原始 `ciphertext`/`iv`
   和“加密”状态标签，便于远程记录删除后仍可更换配置重新解密
 - 支持 Bark `isArchive` 与 `ttl`：缺省或 `isArchive=1` 的通知保存到本地历史，显式关闭时同步完成后只清理远端、不落本地；正整数
@@ -223,7 +224,7 @@ TODO:
     ├─ server_list_json              [{id,name,baseURL,isBuiltIn,deviceKey,clientToken}]（仅自定义）
     ├─ server_builtin_device_keys    {builtinId: deviceKey}（内置 key 专用）
     ├─ server_builtin_client_tokens  {builtinId: clientToken}（内置 token 专用）
-    ├─ server_encryption_configs     {serverId: {enabled,algorithm,mode,padding,deviceKey}}（不含 Key）
+    ├─ server_encryption_configs     {serverId: {enabled,algorithm,mode,padding,deviceKey,keyRef}}（不含 Key）
     ├─ server_current_id             当前选中 server
     ├─ server_deleted_builtin        已删除内置 id 列表
     ├─ color_mode                    主题颜色模式（system/light/dark；“我的”标题栏与“个性化设置”选择器实时同步）
@@ -236,8 +237,18 @@ TODO:
     └─ client_token                  旧版全局 token：仅作迁移源，迁移进 per-server 后删除
 
   Asset Store（关键资产安全存储，SYNC_TYPE.NEVER）
-    └─ timelynotify.encryption.{serverId}  各服务器的端到端解密 Key
+    ├─ timelynotify.encryption.{serverId}  旧配置固定别名（keyRef 缺省或空串）
+    └─ timelynotify.encryption.version.{JSON.stringify([serverId,keyRef])}  新 Key 独立别名
 ```
+
+解密配置的本地回归测试直接转译实际服务源码并模拟 Asset Store 与 Preferences 的内存／磁盘状态，覆盖保存失败、恢复失败、重启、并发、迁移及清理失败。使用现有 DevEco/OHPM 自带的 TypeScript，不另装依赖：
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/encryption-config.test.cjs
+```
+
+其它环境将 `TYPESCRIPT_PATH` 指向已有 TypeScript 的入口。该测试不替代真机 Asset Store、设备锁定／解锁及实际存储故障验证。
 
 ## 文档仓库
 
