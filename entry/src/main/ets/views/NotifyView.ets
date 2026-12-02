@@ -197,6 +197,12 @@ export struct NotifyView {
   @State selectedGroupCounts: Map<string, number> = new Map<string, number>();
   // 选择变化、退出多选及离页后，旧计数查询不能覆盖当前会话。
   private selectedGroupCountGeneration: number = 0;
+  // 会话边界及单条手动选择使在途批量选择失效；不同组可独立合并。
+  private selectionActionGeneration: number = 0;
+  // 较新的全选覆盖旧组操作，同组请求则仅交付最后一次明确意图。
+  private selectionAllGeneration: number = 0;
+  private selectionRequestSequence: number = 0;
+  private selectionGroupRequests: Map<string, number> = new Map<string, number>();
   // 导出选中消息：防重复触发
   @State exportingSelected: boolean = false;
   @State expandedGroups: string[] = [];
@@ -418,6 +424,7 @@ export struct NotifyView {
     display.off('foldStatusChange', this.foldStatusCallback);
     this.holdingHandViewMounted = false;
     this.invalidateSelectedGroupCounts();
+    this.selectionActionGeneration++;
     this.cancelContextSelection();
     if (this.searchBackTimer >= 0) {
       clearTimeout(this.searchBackTimer);
@@ -2992,15 +2999,28 @@ export struct NotifyView {
 
   /** 切换当前列表的全选状态，供多选底栏回调使用。全选覆盖所有本地缓存消息，不受内存加载数量限制。 */
   private async toggleAllSelection(): Promise<void> {
+    const generation: number = this.selectionActionGeneration;
+    const allGeneration: number = ++this.selectionAllGeneration;
+    const request: number = ++this.selectionRequestSequence;
+    const keys: string[] = this.getVisibleHistoryKeys().slice();
+    if (!this.canApplySelectionAction(generation, allGeneration, keys)) return;
     // 已选中全部缓存消息时取消全选
     if (this.selectedIds.length >= this.totalCachedCount && this.totalCachedCount > 0) {
       this.selectedIds = [];
       return;
     }
     // 从本地缓存查询所有消息身份，确保全选覆盖未加载到内存的历史消息
-    const keys: string[] = this.getVisibleHistoryKeys();
-    const allIds: string[] = await MessageCacheStore.getAllIdentities(keys);
-    this.selectedIds = allIds;
+    const selectedSnapshot: string = JSON.stringify(this.selectedIds);
+    try {
+      const allIds: string[] = await MessageCacheStore.getAllIdentities(keys);
+      if (!this.canApplySelectionAction(generation, allGeneration, keys) ||
+        request !== this.selectionRequestSequence ||
+        selectedSnapshot !== JSON.stringify(this.selectedIds)) return;
+      this.selectedIds = allIds;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'toggleAllSelection 失败：%{public}s',
+        err instanceof Error ? err.message : String(err));
+    }
   }
 
   /** 处理导出入口，保留空选择和重复点击提示。 */
@@ -3154,12 +3174,14 @@ export struct NotifyView {
   // ====== 多选模式控制 ======
   private enterEditMode(): void {
     this.invalidateSelectedGroupCounts();
+    this.selectionActionGeneration++;
     this.isEditing = true;
     this.selectedIds = [];
   }
 
   private exitEditMode(): void {
     this.invalidateSelectedGroupCounts();
+    this.selectionActionGeneration++;
     this.isEditing = false;
     this.selectedIds = [];
   }
@@ -3180,6 +3202,7 @@ export struct NotifyView {
     if (!this.indexPageVisible) {
       this.cancelContextSelection();
       this.invalidateSelectedGroupCounts();
+      this.selectionActionGeneration++;
     }
     this.updateHoldingHandSubscription();
     if (this.indexPageVisible && this.homeTabIndex === 0) {
@@ -3335,6 +3358,7 @@ export struct NotifyView {
   private onIsEditingChanged(): void {
     if (!this.isEditing) {
       this.invalidateSelectedGroupCounts();
+      this.selectionActionGeneration++;
       if (this.selectedIds.length > 0) this.selectedIds = [];
     }
   }
@@ -3408,6 +3432,7 @@ export struct NotifyView {
   }
 
   private toggleSelect(id: string): void {
+    this.selectionActionGeneration++;
     this.selectedIds = toggleSelectedMessage(this.selectedIds, id);
   }
 
@@ -3417,6 +3442,7 @@ export struct NotifyView {
   private setSelected(id: string, selected: boolean): void {
     const next: string[] = setSelectedMessage(this.selectedIds, id, selected);
     if (next !== this.selectedIds) {
+      this.selectionActionGeneration++;
       this.selectedIds = next;
     }
   }
@@ -3539,22 +3565,8 @@ export struct NotifyView {
     if (groupMessages.length === 0) {
       return;
     }
-    const groupKey: string = groupMessages[0].group;
-    const groupIds: string[] = await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), groupKey);
-    // 已加载消息全部选中时视为整组选中，此时取消选中该组全部缓存消息
-    if (areGroupMessagesSelected(this.selectedIds, groupMessages)) {
-      const removeSet: Set<string> = new Set<string>(groupIds);
-      this.selectedIds = this.selectedIds.filter((id: string) => !removeSet.has(id));
-    } else {
-      const existing: Set<string> = new Set<string>(this.selectedIds);
-      const next: string[] = [...this.selectedIds];
-      for (let i = 0; i < groupIds.length; i++) {
-        if (!existing.has(groupIds[i])) {
-          next.push(groupIds[i]);
-        }
-      }
-      this.selectedIds = next;
-    }
+    // 点击当下确定意图；等待身份查询后再反转会受其它选择操作影响。
+    await this.setGroupSelection(groupMessages, !areGroupMessagesSelected(this.selectedIds, groupMessages));
   }
 
   // ====== 删除确认与执行 ======
@@ -3567,20 +3579,45 @@ export struct NotifyView {
       return;
     }
     const groupKey: string = groupMessages[0].group;
-    const groupIds: string[] = await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), groupKey);
-    if (selected) {
-      const existing: Set<string> = new Set<string>(this.selectedIds);
-      const next: string[] = [...this.selectedIds];
-      for (let i = 0; i < groupIds.length; i++) {
-        if (!existing.has(groupIds[i])) {
-          next.push(groupIds[i]);
+    const generation: number = this.selectionActionGeneration;
+    const allGeneration: number = this.selectionAllGeneration;
+    const keys: string[] = this.getVisibleHistoryKeys().slice();
+    if (!this.canApplySelectionAction(generation, allGeneration, keys)) return;
+    const request: number = ++this.selectionRequestSequence;
+    this.selectionGroupRequests.set(groupKey, request);
+    try {
+      const groupIds: string[] = await MessageCacheStore.getGroupIdentities(keys, groupKey);
+      if (!this.canApplySelectionAction(generation, allGeneration, keys) ||
+        this.selectionGroupRequests.get(groupKey) !== request) return;
+      // 不同组的响应合并到提交时的选择集合，不能拿请求前快照覆盖另一组。
+      if (selected) {
+        const existing: Set<string> = new Set<string>(this.selectedIds);
+        const next: string[] = [...this.selectedIds];
+        for (let i = 0; i < groupIds.length; i++) {
+          if (!existing.has(groupIds[i])) {
+            next.push(groupIds[i]);
+            existing.add(groupIds[i]);
+          }
         }
+        this.selectedIds = next;
+      } else {
+        const removeSet: Set<string> = new Set<string>(groupIds);
+        this.selectedIds = this.selectedIds.filter((id: string) => !removeSet.has(id));
       }
-      this.selectedIds = next;
-    } else {
-      const removeSet: Set<string> = new Set<string>(groupIds);
-      this.selectedIds = this.selectedIds.filter((id: string) => !removeSet.has(id));
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'setGroupSelection 失败：%{public}s',
+        err instanceof Error ? err.message : String(err));
+    } finally {
+      // 旧请求收尾不能删除该组更新请求的身份。
+      if (this.selectionGroupRequests.get(groupKey) === request) this.selectionGroupRequests.delete(groupKey);
     }
+  }
+
+  /** 批量选择只交付给当前可见会话；JSON 编码避免来源键中的分隔符产生歧义。 */
+  private canApplySelectionAction(generation: number, allGeneration: number, keys: string[]): boolean {
+    return generation === this.selectionActionGeneration && allGeneration === this.selectionAllGeneration &&
+      this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0 && this.isEditing &&
+      keys.length > 0 && JSON.stringify(keys) === JSON.stringify(this.getVisibleHistoryKeys());
   }
 
   private async confirmDanger(title: ResourceStr, message: ResourceStr, confirmText: ResourceStr): Promise<boolean> {

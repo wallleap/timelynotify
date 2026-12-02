@@ -34,7 +34,7 @@ function fixture() {
   } }).outputText, module);
   const view = new module.exports.Harness();
   Object.assign(view, { selectedIds: ['test-id-1'], selectedGroupCounts: new Map([['previous', 1]]),
-    selectedGroupCountGeneration: 0, holdingHandViewMounted: true, isEditing: true,
+    selectedGroupCountGeneration: 0, selectionActionGeneration: 0, holdingHandViewMounted: true, isEditing: true,
     indexPageVisible: true, homeTabIndex: 0, keys: ['test-source'], loadSeq: 0,
     getVisibleHistoryKeys() { return this.keys; }, updateHoldingHandSubscription() {}, onSyncRevisionChanged() {},
     cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},

@@ -1,0 +1,159 @@
+/* 执行通知页真实全选／组选方法；身份及历史来源虚构，查询可控延迟且不访问数据库。 */
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const ts = require(process.env.TYPESCRIPT_PATH || 'typescript');
+const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/views/NotifyView.ets'), 'utf8');
+
+/** 只提取真实方法，UI、状态初始化及外部能力使用隔离测试壳。 */
+function method(name, optional = false) {
+  const match = new RegExp(`^  (?:private )?(?:async )?${name}\\(`, 'm').exec(source);
+  if (!match && optional) return '';
+  assert.ok(match, `缺少方法 ${name}`);
+  return source.slice(match.index, source.indexOf('\n  }', match.index) + 4);
+}
+
+function fixture() {
+  const pending = [];
+  const names = ['toggleAllSelection', 'toggleGroupSelection', 'setGroupSelection', 'toggleSelect', 'setSelected',
+    'enterEditMode', 'exitEditMode', 'onIsEditingChanged', 'onPageVisibleChanged', 'aboutToDisappear'];
+  const context = { exports: {}, MessageCacheStore: {
+    getAllIdentities: keys => new Promise((resolve, reject) => pending.push({ keys: [...keys], resolve, reject })),
+    getGroupIdentities: (keys, group) => new Promise((resolve, reject) => pending.push({ keys: [...keys], group, resolve, reject }))
+  }, areGroupMessagesSelected: (ids, messages) => messages.every(m => ids.includes(m.identity)),
+  toggleSelectedMessage: (ids, id) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id],
+  setSelectedMessage: (ids, id, selected) => ids.includes(id) === selected ? ids :
+    selected ? [...ids, id] : ids.filter(value => value !== id),
+  hilog: { warn() {} }, DOMAIN: 0, TAG: 'test', display: { off() {} },
+  AppStorage: { setOrCreate() {} }, KEY_NOTIFY_SEARCH_BACK_ACTIVE: 'search', HoldingHandService: { stop() {} },
+  clearTimeout() {} };
+  const code = `class Harness { ${names.map(name => method(name)).join('\n')}
+    ${method('canApplySelectionAction', true)} }; exports.Harness = Harness;`;
+  vm.runInNewContext(ts.transpileModule(code, { compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+  } }).outputText, context);
+  const view = new context.exports.Harness();
+  Object.assign(view, { selectedIds: [], totalCachedCount: 10, keys: ['test-source'], isEditing: true,
+    holdingHandViewMounted: true, indexPageVisible: true, homeTabIndex: 0,
+    selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
+    selectionGroupRequests: new Map(), getVisibleHistoryKeys() { return this.keys; },
+    invalidateSelectedGroupCounts() {}, updateHoldingHandSubscription() {}, refreshSelectedGroupCounts() {},
+    onSyncRevisionChanged() {}, cancelContextSelection() {}, cancelHoldingHandAnimation() {},
+    resetSearchBottomButton() {}, stopSearchScrollSampling() {},
+    searchSeq: 0, loadSeq: 0, searchBackTimer: -1, searchTimer: -1, groupSwitchTimer: -1, scrollToBottomTimer: -1 });
+  return { view, pending, group: key => [{ group: key, identity: `${key}-loaded` }] };
+}
+
+for (const mode of ['all', 'group']) {
+  for (const change of ['exit-reenter', 'scope', 'hidden-return', 'unmount-remount', 'single']) {
+    test(`${mode} 查询期间 ${change} 后，旧身份不得回写`, async () => {
+      const f = fixture();
+      const pending = mode === 'all' ? f.view.toggleAllSelection() : f.view.setGroupSelection(f.group('g'), true);
+      if (change === 'exit-reenter') { f.view.exitEditMode(); f.view.enterEditMode(); }
+      if (change === 'scope') f.view.keys = ['other-source'];
+      if (change === 'hidden-return') {
+        f.view.indexPageVisible = false; f.view.onPageVisibleChanged();
+        f.view.indexPageVisible = true; f.view.onPageVisibleChanged();
+      }
+      if (change === 'unmount-remount') { f.view.aboutToDisappear(); f.view.holdingHandViewMounted = true; }
+      if (change === 'single') f.view.toggleSelect('single-id');
+      f.pending[0].resolve(['stale-id']);
+      await pending;
+      assert.equal(f.view.selectedIds.includes('stale-id'), false);
+    });
+  }
+}
+
+test('同组先勾选后取消，倒序返回仍以最后一次操作为准', async () => {
+  const f = fixture();
+  const first = f.view.setGroupSelection(f.group('g'), true);
+  const second = f.view.setGroupSelection(f.group('g'), false);
+  f.pending[1].resolve(['g-loaded', 'g-history']); await second;
+  f.pending[0].resolve(['g-loaded', 'g-history']); await first;
+  assert.equal(f.view.selectedIds.length, 0);
+});
+
+test('不同组的并发选择合并，覆盖未加载历史且不丢另一组选择', async () => {
+  const f = fixture();
+  const first = f.view.setGroupSelection(f.group('a'), true);
+  const second = f.view.setGroupSelection(f.group('b'), true);
+  f.pending[1].resolve(['b-loaded', 'b-history']); await second;
+  f.pending[0].resolve(['a-loaded', 'a-history']); await first;
+  assert.deepEqual(Array.from(f.view.selectedIds).sort(), ['a-history', 'a-loaded', 'b-history', 'b-loaded']);
+});
+
+test('全选作为较新操作时使之前的整组取消失效', async () => {
+  const f = fixture(); f.view.selectedIds = ['g-loaded'];
+  const group = f.view.setGroupSelection(f.group('g'), false);
+  const all = f.view.toggleAllSelection();
+  f.pending[1].resolve(['g-loaded', 'g-history', 'other']); await all;
+  f.pending[0].resolve(['g-loaded', 'g-history']); await group;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['g-loaded', 'g-history', 'other']);
+});
+
+test('全选查询期间较新的组选已提交时，旧全选不能覆盖它', async () => {
+  const f = fixture();
+  const all = f.view.toggleAllSelection();
+  const group = f.view.setGroupSelection(f.group('g'), true);
+  f.pending[1].resolve(['g-loaded']); await group;
+  f.pending[0].resolve(['g-loaded', 'other']); await all;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['g-loaded']);
+});
+
+test('组选切换的目标在查询前确定，不因迟到时的选择变化反转', async () => {
+  const f = fixture();
+  const group = f.view.toggleGroupSelection(f.group('g'));
+  f.view.selectedIds = ['g-loaded'];
+  f.pending[0].resolve(['g-loaded', 'g-history']); await group;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['g-loaded', 'g-history']);
+});
+
+test('单条状态回显不变时不作废正常的组查询', async () => {
+  const f = fixture(); f.view.selectedIds = ['single-id'];
+  const group = f.view.setGroupSelection(f.group('g'), true);
+  f.view.setSelected('single-id', true);
+  f.pending[0].resolve(['g-loaded']); await group;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['single-id', 'g-loaded']);
+});
+
+test('查询异常收口后可再次组选，不遗留飞行中的请求身份', async () => {
+  const f = fixture();
+  const first = f.view.setGroupSelection(f.group('g'), true);
+  f.pending[0].reject(new Error('test-query')); await first;
+  assert.equal(f.view.selectionGroupRequests.size, 0);
+  const retry = f.view.setGroupSelection(f.group('g'), true);
+  f.pending[1].resolve(['g-loaded']); await retry;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['g-loaded']);
+  assert.equal(f.view.selectionGroupRequests.size, 0);
+});
+
+test('后来的整组取消即使没有改变数组，也取消仍未交付的旧全选', async () => {
+  const f = fixture();
+  const all = f.view.toggleAllSelection();
+  const group = f.view.setGroupSelection(f.group('g'), false);
+  f.pending[1].resolve(['g-loaded']); await group;
+  f.pending[0].resolve(['g-loaded', 'other']); await all;
+  assert.equal(f.view.selectedIds.length, 0);
+});
+
+test('连续两次全选查询逆序返回时，只接受较新的结果', async () => {
+  const f = fixture();
+  const first = f.view.toggleAllSelection();
+  const second = f.view.toggleAllSelection();
+  f.pending[1].resolve(['latest']); await second;
+  f.pending[0].resolve(['old']); await first;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['latest']);
+});
+
+test('较新组请求结束时旧请求仍未结束，不允许旧请求覆盖或清除它', async () => {
+  const f = fixture();
+  const first = f.view.setGroupSelection(f.group('g'), true);
+  const second = f.view.setGroupSelection(f.group('g'), false);
+  f.pending[0].resolve(['g-loaded']); await first;
+  assert.equal(f.view.selectionGroupRequests.size, 1);
+  f.pending[1].resolve(['g-loaded']); await second;
+  assert.equal(f.view.selectedIds.length, 0);
+  assert.equal(f.view.selectionGroupRequests.size, 0);
+});
