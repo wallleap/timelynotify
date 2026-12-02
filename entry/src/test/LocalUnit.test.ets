@@ -4,7 +4,6 @@ import { util } from '@kit.ArkTS';
 import { AppContextStore } from '../main/ets/common/AppContextStore';
 import { EncryptionConfigService } from '../main/ets/services/EncryptionConfigService';
 import { EncryptionConfig } from '../main/ets/model/EncryptionConfig';
-import { MessageCryptoService } from '../main/ets/services/MessageCryptoService';
 import { NotifyMessage } from '../main/ets/model/NotifyMessage';
 import { ServerEntry } from '../main/ets/model/ServerEntry';
 import { NotifyExportService } from '../main/ets/services/NotifyExportService';
@@ -39,24 +38,6 @@ class RawNotifyMessage extends Object {
   extras: RawMessageExtras = new RawMessageExtras();
 }
 
-class CryptoVector extends Object {
-  algorithm: string = '';
-  mode: string = '';
-  key: string = '';
-  iv: string = '';
-  ciphertext: string = '';
-}
-
-function vector(algorithm: string, mode: string, key: string, iv: string, ciphertext: string): CryptoVector {
-  const value = new CryptoVector();
-  value.algorithm = algorithm;
-  value.mode = mode;
-  value.key = key;
-  value.iv = iv;
-  value.ciphertext = ciphertext;
-  return value;
-}
-
 /** AutoCopyService.selectCandidate 单测用消息构造器。 */
 class AutoCopyTestHelper {
   static makeMessage(deviceKey: string, id: number, timestamp: number,
@@ -70,27 +51,6 @@ class AutoCopyTestHelper {
     return m;
   }
 }
-
-const CRYPTO_VECTORS: CryptoVector[] = [
-  vector('AES128', 'CBC', '1234567890abcdef', '1234567890abcdef',
-    '1cjTdELyfXqJx2T3vcw9+Oo16aTSTPhRELD+39mUCgdJK3LcsHKwg4KoiCdC/eXwDbIZrLa9JQ9eu/CGcNDB2AAed8OaT3b1+JQ1gHofj1pVDSOZyP2S71RnqDS8QR2P/JMga78kLEySIbIopfNDow=='),
-  vector('AES128', 'ECB', '1234567890abcdef', '',
-    '8a9XmNz43e4Nn4GVehzS4xE+KAK6H5ww/BThWr69x3bmp0aFH63z2Fm+jzRx+o+sotEuOgjMTZ64tfl9uGKW98upP44ZKPiYG31A4BP14cBZadQB4LPLCfYe1Br7ZESAi+ljX1pRpKmhG8bEUuAdVA=='),
-  vector('AES128', 'GCM', '1234567890abcdef', '123456789012',
-    'GYf6XJIgEN9vbgfKt02YkEgOYME0uZg8PrXaoR9XiWlv2JZmwyBc+sXssJjb3Ra2+dqPFzo9BPolHj/eJXjxhTpAU398c/JxNo16ItwedjbkJj/47WGG0DGuDGkDbX5wcT9pGCX+67D0NbVKl+I/x5AbbKzNMBBW'),
-  vector('AES192', 'CBC', '1234567890abcdefghijklmn', '1234567890abcdef',
-    '6Z5sLPJemKPAcuiM+Kd25BhrhBugNNwE8RpR7EZmY9/rAnke6CDkR8bti8Easir9E/7zAMspW1TgfvYcpQK9ICMCSa5iwCjapBfJUbZZ16VGIgo7V+KJCd1vqob5uNNqyDT0t+un9RrwSAtt6GoaWw=='),
-  vector('AES192', 'ECB', '1234567890abcdefghijklmn', '',
-    'ZJT1xax1NrzU+OhahfIEevkH/m1EVaU/ZujGOPHh160fR4Rgqz1lRwNlWJ/FXpi7W0+jpu7vfsbUQm6NVGADLSDMwWA+2YyxatZ+dmqREmIpRyv+fu2A6ZPfuxVIX4UKcQvzNuysS/Bd1aSC7djCFA=='),
-  vector('AES192', 'GCM', '1234567890abcdefghijklmn', '123456789012',
-    '/sDg37KhA/LUjYGw9SZnTnyAaoZW81Bj8uzgl3C7JkFbFx0vNS/7AZ0cY3XEUeqB44BKmqcjg5VlHKG5KfAMv48Mi2pkXcmWMKYk2HKuJv965WcV1dwUMKMGPDGgT2hnkmhexdp2CGd2193dSgTiI7HandYThFS4'),
-  vector('AES256', 'CBC', '1234567890abcdefghijklmnopqrstuv', '1234567890abcdef',
-    'xP3OO+FzTIhsawNFJaQPHobgfjZH8tcxesY6L0tZUoAtwxcSsHkwWOpPhlJUJWm8I2W5ySe1ePDRBTVONbES9HTroZgIkREeI1uKaubBpxJwsmH4Md1pTewBx8FUketIDX34LyRubVRnrM5OJ7DplA=='),
-  vector('AES256', 'ECB', '1234567890abcdefghijklmnopqrstuv', '',
-    'hYaYGOdgy9E/VdfE11T1shz4XUNTOy3ltmFq9uG8U8EWpZwtiiBAizBa/gDdfnH8TWWJ5DajZSGZ08J86R3atZebBAGiOkyr7vRarv/NEX1AKMIPX8X7wzexkSNHdO/ebVMpgbt6tdd6e3c+08X5gA=='),
-  vector('AES256', 'GCM', '1234567890abcdefghijklmnopqrstuv', '123456789012',
-    'XNc7nm5EyCS3WU8RVz3bcmJF+DLU5cLu4hGZe0YlykWOYY+NY5/DU6czsdEp3togBhprXh5ab+8BCuKjHqd+/WUTwIyzyBtSz75pWbhsMkVRhY1v0yhJiBdpKvEDEeoiPyEgfHDNPaxlkQfhvBxNnjB6Mi/jQ2pA'),
-];
 
 /** 从测试 Context 解析资源替身；缺 Context 必须显式失败，不回退空串。 */
 function testString(resource: Resource, first?: string, second?: string): string {
@@ -430,15 +390,6 @@ export default function localUnitTest() {
       expect(EncryptionConfigService.expectedKeyBytes('AES192')).assertEqual(24);
       expect(EncryptionConfigService.expectedKeyBytes('AES256')).assertEqual(32);
     });
-    it('generatesPrintableKeysForAllAesAlgorithms', 0, () => {
-      const algorithms: string[] = ['AES128', 'AES192', 'AES256'];
-      for (let i: number = 0; i < algorithms.length; i++) {
-        const generated: string = EncryptionConfigService.generateKey(algorithms[i]);
-        expect(EncryptionConfigService.utf8Length(generated))
-          .assertEqual(EncryptionConfigService.expectedKeyBytes(algorithms[i]));
-        expect(/^[A-Za-z0-9_-]+$/.test(generated)).assertTrue();
-      }
-    });
     it('validatesModePaddingAndUtf8KeyBytes', 0, () => {
       // Previewer 的 TextEncoder 也是空实现；这里只验证校验逻辑消费字节长度的方式。
       // UTF-8 实际编码的对应回归保留在 scripts/encryption-config.test.cjs。
@@ -583,49 +534,6 @@ export default function localUnitTest() {
       const message: NotifyMessage = NotifyMessage.fromRaw(raw as Object as Record<string, Object>);
       expect(message.icon).assertEqual('https://example.com/icon.png');
       expect(message.image).assertEqual('https://example.com/image.png');
-    });
-    it('decryptsAllSupportedAesVariants', 0, async () => {
-      for (let i: number = 0; i < CRYPTO_VECTORS.length; i++) {
-        const item: CryptoVector = CRYPTO_VECTORS[i];
-        const config = new EncryptionConfig();
-        config.enabled = true;
-        config.algorithm = item.algorithm;
-        config.mode = item.mode;
-        config.padding = item.mode === 'GCM' ? 'NoPadding' : 'PKCS7';
-        config.key = item.key;
-        const clear: Record<string, Object> = await MessageCryptoService.decrypt(
-          config, item.ciphertext, item.iv);
-        expect(clear['title'] as string).assertEqual('T');
-        expect(clear['body'] as string).assertEqual('B');
-        expect((clear['inboxContent'] as Object[]).length).assertEqual(2);
-      }
-    });
-    it('rejectsInvalidIvAndTamperedGcmTag', 0, async () => {
-      const config = new EncryptionConfig();
-      config.enabled = true;
-      config.algorithm = 'AES128';
-      config.mode = 'CBC';
-      config.padding = 'PKCS7';
-      config.key = '1234567890abcdef';
-      let invalidIvRejected: boolean = false;
-      try {
-        await MessageCryptoService.decrypt(config, CRYPTO_VECTORS[0].ciphertext, 'short');
-      } catch (_err) {
-        invalidIvRejected = true;
-      }
-      expect(invalidIvRejected).assertTrue();
-
-      config.mode = 'GCM';
-      config.padding = 'NoPadding';
-      const original: string = CRYPTO_VECTORS[2].ciphertext;
-      const tampered: string = `${original.substring(0, original.length - 1)}A`;
-      let tamperedTagRejected: boolean = false;
-      try {
-        await MessageCryptoService.decrypt(config, tampered, CRYPTO_VECTORS[2].iv);
-      } catch (_err) {
-        tamperedTagRejected = true;
-      }
-      expect(tamperedTagRejected).assertTrue();
     });
     it('parsesCopyAndAutoCopyFromExtras', 0, () => {
       const raw: RawNotifyMessage = new RawNotifyMessage();

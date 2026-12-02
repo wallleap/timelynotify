@@ -13,6 +13,7 @@ hvigorfile.ts[FV5T]: F:接入Hvigor应用级内置构建任务 | R:code:entry/hv
 oh-package-lock.json5[FV5T]: F:锁定Hypium与Hamock开发依赖版本来源及完整性 | R:code:oh-package.json5 | A:lockfileVersion3 | S:自动生成锁文件由OHPM维护，不能手动改写
 oh-package.json5[FV6T]: F:声明OHPM工程模型、空运行依赖与官方测试开发依赖 | R:code:oh-package-lock.json5 | A:Hypium1.0.25、Hamock1.0.0 | S:无第三方运行依赖不代表没有测试依赖
 .gitmodules[FV6T]: F:声明docs-source文档仓库子模块的检出位置和远程来源 | R:code:scripts/package-local-docs.cjs | A:docs-source | S:文档版本由父仓库gitlink固定，构建应检出该版本而非远端最新分支
+TESTING.md[SQ6T]: F:说明本地逻辑与原生密码测试分工、设备包编译运行及结果判断 | R:code:entry/src/ohosTest/ets/test/Crypto.test.ets,code:scripts/crypto-instrument.test.cjs | A:Hypium、hdc运行步骤 | S:本机Hvigor失败也可能零退出；看结果文件，编译和Node对照不等于原生执行，测试模块不清主应用数据
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/scripts/===
 check-immersive-boundary.sh[TQ7T]: F:扫描 ArkTS 代码并阻止组件绕过沉浸材质工具边界 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:脚本参数为可选源码根目录 | S:仅 ImmersiveUtil 可做能力判断与材质实例化；命中违规退出1，扫描错误退出2
@@ -234,14 +235,15 @@ mock-config.json5[FQ2T]: F:保留空的模块Mock配置入口 | R:- | A:- | S:-
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/ohosTest/ets/test/===
 Ability.test.ets[TQ3T]: F:提供Hypium设备测试模板的字符串包含与相等断言 | R:code:entry/src/ohosTest/ets/test/List.test.ets | A:- | S:-
-List.test.ets[TQ3T]: F:注册设备侧Ability模板测试套件 | R:code:entry/src/ohosTest/ets/test/Ability.test.ets | A:- | S:-
+List.test.ets[TQ4T]: F:注册设备侧Ability模板与原生加密集成测试套件 | R:code:entry/src/ohosTest/ets/test/Ability.test.ets,code:entry/src/ohosTest/ets/test/Crypto.test.ets | A:testsuite | S:-
+Crypto.test.ets[TS7S]: F:设备侧验证随机密钥、九组AES向量及CBC/GCM无效IV与篡改标签拒绝 | R:code:entry/src/main/ets/services/MessageCryptoService.ets,code:entry/src/main/ets/services/EncryptionConfigService.ets | A:cryptoTest、NativeCryptoTest | S:13项不模拟原生；缺能力失败不跳过，负向先正常解密；IV精确错误，标签翻位后编码；固定虚构Key
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/ohosTest/===
 module.json5[FQ4T]: F:声明设备测试entry_test特性模块及phone安装属性 | R:code:entry/src/ohosTest/ets/test/List.test.ets | A:entry_test | S:-
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/test/===
 List.test.ets[TQ5T]: F:注册本地逻辑、推送示例与Markdown消息测试套件 | R:code:entry/src/test/LocalUnit.test.ets,code:entry/src/test/TestPushExample.test.ets,code:entry/src/test/Markdown.test.ets | A:testsuite | S:-
-LocalUnit.test.ets[TM7L]: F:验证通知身份分组TTL解密验证码自动复制重试及资源化网络错误分类 | R:code:entry/src/main/ets/components/notify/NotifyViewTypes.ets,code:entry/src/main/ets/services/MessageCryptoService.ets,code:entry/src/main/ets/utils/HttpUtil.ets,code:scripts/encryption-config.test.cjs | A:localUnitTest | S:资源编码用替身；ignoreMock后clearAll防泄漏；TTL比身份参数；原生加密仍需支持环境，固定测试Key
+LocalUnit.test.ets[TM7L]: F:验证通知身份分组TTL占位验证码自动复制重试及资源化网络错误分类 | R:code:entry/src/main/ets/components/notify/NotifyViewTypes.ets,code:entry/src/main/ets/utils/HttpUtil.ets,code:entry/src/ohosTest/ets/test/Crypto.test.ets | A:localUnitTest | S:资源编码用替身，先ignoreMock再clearAll；TTL比身份参数；原生密码移设备套件，字节长度另由Node对照
 TestPushExample.test.ets[TM6T]: F:验证GET/POST测试示例与实际载荷一致、目标切换及shell转义 | R:code:entry/src/main/ets/utils/TestPushExample.ets | A:testPushExampleTest | S:-
 Markdown.test.ets[TM6T]: F:验证Markdown字段类型缩进、正文回退、解密覆盖清理、失败占位及导出往返 | R:code:entry/src/main/ets/model/NotifyMessage.ets,code:entry/src/main/ets/services/NotifyExportService.ets | A:markdownTest | S:只验证消息语义，不证明第三方渲染和原生选区运行正确
 
@@ -273,6 +275,7 @@ selected-group-query.test.cjs[TP7S]: F:验证已选分组SQL的主键查询计�
 selected-export.test.cjs[TU7S]: F:回归选中导出的来源ID筛选、读取失败中止、取消及异常提示、完整写入关闭、快照去重与重试 | R:code:entry/src/main/ets/services/NotifyExportService.ets,code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务并提取页面结果方法；文件Picker存储资源均为替身，凭据虚构，不写用户文件或验证设备文档提供方
 all-export.test.cjs[TU7S]: F:回归全量导出UTF8完整写入、短写文件错误及取消、范围排序格式和设置页反馈重试 | R:code:entry/src/main/ets/services/NotifyExportService.ets,code:entry/src/main/ets/components/minesections/NotifySettingsSection.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务并提取设置页结果方法，文件Picker资源和缓存均为替身，不读写用户文件或验证设备文档提供方
 selected-export-query.test.cjs[TP7S]: F:验证选中导出主键查询计划、少量选择读放大、分批排序过期过滤、旧接口兼容及失败释放 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/model/NotifyMessage.ets | A:node --test、TYPESCRIPT_PATH | S:Node内存SQLite执行真实建表SQL、模型及查询；五万行虚构，不打开应用库，不证明HarmonyOS RDB真机耗时
+crypto-instrument.test.cjs[TS7S]: F:执行设备测试源码以Node密码对照验证向量及负向断言防误判 | R:code:entry/src/ohosTest/ets/test/Crypto.test.ets | A:node --test、TYPESCRIPT_PATH | S:验证缺能力、环境错误、无关IV错误和接受篡改均失败；服务与Hypium为替身，不证明Harmony原生执行
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作、错误提示、捐赠协议及语言设置的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:格式化占位须与默认资源及调用参数对应；应用语言服务选择en-US映射本资源目录
