@@ -5,7 +5,7 @@
 .gitignore[FC5T]: F:排除依赖、构建输出、本地缓存环境与签名材料目录 | R:- | A:- | S:AOCI 主机集成配置仅供本机使用，不纳入版本控制
 AGENTS.md[SG8L]: F:规定 ArkTS 架构、Markdown受控依赖、修改授权、验证、Git 与 AOCI 认知治理规范 | R:- | A:- | S:源码改动须先提供文档并确认；Git提交推送及依赖配置修改需明确授权
 LICENSE[SG4T]: F:声明 MIT 授权、版权保留义务与免责条件 | R:- | A:- | S:-
-README.md[SG7M]: F:说明同步游标及注册诊断、跨语言加密占位兼容、防窥离线文档、配置保存迁移及发布校验 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:- | S:迁移删远程不清本地；只消费extraIds；墓碑或元数据读取失败不确认游标；防窥需ACL；回退须读keyRef；Key、Token、名称写盘才更新
+README.md[SG7L]: F:说明同步游标及注册诊断、语言保存与占位兼容、防窥离线文档、配置迁移及发布校验 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:- | S:迁移删远程不清本地；只消费extraIds；墓碑或元数据读取失败不确认游标；防窥需ACL；回退须读keyRef；Key、Token、名称写盘才更新
 SERVER_API.md[SN8L]: F:定义推送与Markdown双平台处理、设备注册、消息删除流水及服务运维接口 | R:code:entry/src/main/ets/services/NotifyMessageService.ets | A:HTTP API、鉴权与加密载荷约定 | S:文档通用删除协议消费 ids/purges/reset；本客户端迁移链路另有只消费 extraIds 的约束
 build-profile.json5[FV8T]: F:配置 Harmony 产品、SDK 兼容范围、签名与 entry 模块 | R:code:entry/build-profile.json5,code:AppScope/app.json5 | A:default/release 产品 | S:target26兼容API23；CI剥离本地调试签名后整体重签，不复用本机加密材料
 code-linter.json5[FQ5T]: F:定义 ArkTS lint 范围、性能规则与密码算法安全规则 | R:- | A:files、ignore、ruleSet | S:-
@@ -148,7 +148,7 @@ AntiPeepService.ets[IS8M]: F:检测保存防窥偏好，在前台指定页面按
 NotifyClickSettingsService.ets[DC6T]: F:缓存并持久化系统通知点击跳转链接偏好 | R:code:entry/src/main/ets/utils/PreferencesUtil.ets | A:isUrlEnabled、setUrlEnabled | S:默认开启；首次读取合并等待，写成才更新内存且先等待读取；仅控制系统点击，不约束主动链接
 LocalDocumentService.ets[IU6S]: F:读取离线文档清单章节，解析本地链接锚点并映射在线分享地址 | R:code:entry/src/main/ets/common/AppContextStore.ets,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/ExternalLinkService.ets | A:getDocuments、getSections、resolveLink、isDocumentUrl、buildOnlineUrl | S:资源路径来自随包清单不拼路由参数，阅读仅匹配清单拒越界未知协议；在线映射index为目录，其余md转html
 DonationService.ets[IB7S]: F:封装IAP捐赠环境检查、消耗型及年度订阅购买，解析订单并补确认未完成订单 | R:code:entry/src/main/ets/utils/JwsUtil.ets,code:entry/src/main/ets/abilities/EntryAbility.ets | A:isEnvironmentSupported、purchaseOneTime、purchaseYearly、replenishUnfinished | S:纯客户端解析订单不验签；退款订单跳过；finishPurchase失败仅记日志待启动补发，已确认视成功；商品ID需与AGC对应
-LanguageService.ets[DL7S]: F:保存恢复应用语言偏好，切换后通知主页整树刷新 | R:code:entry/src/main/ets/utils/PreferencesUtil.ets,code:entry/src/main/ets/common/Constant.ets,code:entry/src/main/ets/pages/Index.ets | A:getSavedLanguage、applySavedLanguage、setLanguage | S:default先清偏好再显式应用系统语言实现即时刷新，存储仍为default；先应用后写盘，仅保存成功发信号，写失败不回滚已应用语言
+LanguageService.ets[DL7S]: F:保存恢复应用语言偏好，确认写盘后切换并通知主页刷新，恢复失败保留待办 | R:code:entry/src/main/ets/utils/PreferencesUtil.ets,code:entry/src/main/ets/common/Constant.ets,code:entry/src/main/ets/pages/Index.ets | A:getSavedLanguage、applySavedLanguage、setLanguage | S:先写盘再应用；失败恢复旧值，恢复失败禁新写待下次补试；拒绝并发；default落盘后显式应用系统语言；仅进程内，不修通用读取默认回退
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/utils/===
 HttpUtil.ets[IN7S]: F:封装JSON请求总时限取消网络错误分类与资源释放，按语言呈现安全诊断 | R:- | A:HttpUtil、HttpResponse、formatNetworkFailure | S:连接错误code=0保留系统码；默认总限10s，放宽读取同步延长；到限终止只释放一次，迟到不回写；仅2xx解析JSON
@@ -265,6 +265,7 @@ deletion-cursor.test.cjs[TM7M]: F:回归墓碑本地删除失败的游标保护�
 sync-meta.test.cjs[TM7M]: F:回归同步元数据完整读取、缺记录零基线、启动与实例切换读取失败保护及恢复重试 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/services/NotifySyncService.ets | A:node --test、TYPESCRIPT_PATH | S:执行真实getMeta、saveMeta和同步服务，RDB与HTTP为隔离替身；虚构来源，不访问真实数据库或证明真机故障处理
 registration-errors.test.cjs[TI7M]: F:回归注册具体诊断、五项目标隔离、并发重试清理与同步退避错误交付 | R:code:entry/src/main/ets/services/DeviceRegisterService.ets,code:entry/src/main/ets/services/NotifySyncService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实注册及同步服务，HTTP和Preferences为替身；凭据虚构，未验证真实Push Kit及设备存储故障
 placeholder-language.test.cjs[TL7S]: F:回归加密失败占位中英往返识别、原因保留、冷启动回退及缓存查询语言匹配 | R:code:entry/src/main/ets/model/NotifyMessage.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实模型及缓存查询，读取仓库语言资源；RDB为替身，仅检查生成筛选及返回处理，不证明真实SQL或设备切换表现
+language-save.test.cjs[TL7S]: F:回归语言写盘确认、失败恢复与补试、跟随系统、系统拒绝及并发切换保护 | R:code:entry/src/main/ets/services/LanguageService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务并模拟Preferences内存磁盘及i18n；失败可在flush前后，不改宿主语言，不证明设备资源刷新或真实存储故障
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作、错误提示、捐赠协议及语言设置的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:格式化占位须与默认资源及调用参数对应；应用语言服务选择en-US映射本资源目录

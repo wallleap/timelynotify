@@ -20,6 +20,10 @@ export class LanguageService {
   static readonly LANG_ZH_HANS: string = 'zh-Hans';
   /** 英语 */
   static readonly LANG_EN_US: string = 'en-US';
+  /** 同一进程内拒绝重叠切换，避免异步保存或恢复覆盖后续选择。 */
+  private static saving: boolean = false;
+  /** 写入及恢复均失败时保留原偏好，下次切换先完成恢复再接受新值。 */
+  private static pendingRestore: string | null = null;
 
   /** 读取持久化的语言设置，缺失时返回跟随系统。 */
   static async getSavedLanguage(): Promise<string> {
@@ -34,27 +38,61 @@ export class LanguageService {
   }
 
   /**
-   * 设置应用语言并持久化，界面立即刷新。
+   * 先确认偏好写盘，再应用语言并刷新；失败恢复旧偏好且不发成功信号。
    * 'default' 表示清除偏好、跟随系统：落 'default' 后再显式应用当前系统语言，
    * 保证本次会话立即切换；下次启动仍按系统语言加载。返回是否成功。
    */
   static async setLanguage(language: string): Promise<boolean> {
-    const applied: boolean = LanguageService.setPreferredLanguage(language);
-    if (!applied) {
+    if (LanguageService.saving || (language !== LanguageService.LANG_FOLLOW_SYSTEM &&
+      language !== LanguageService.LANG_ZH_HANS && language !== LanguageService.LANG_EN_US)) {
       return false;
     }
-    if (language === LanguageService.LANG_FOLLOW_SYSTEM) {
-      // 'default' 的官方刷新时机是下次启动；补一步系统语言应用实现即时切换
-      LanguageService.applySystemLanguageForRefresh();
-    }
-    const saved: boolean = await PreferencesUtil.putString(AppContextStore.getInstance().getContext(),
-      LanguageService.KEY_APP_LANGUAGE, language);
-    if (saved) {
-      // 自增语言切换信号，主页整树重建：$r 引用与已物化字符串统一按新语言重新解析
+    LanguageService.saving = true;
+    try {
+      if (!await LanguageService.restorePendingLanguage()) return false;
+      const previous: string = await LanguageService.getSavedLanguage();
+      // Preferences 返回 false 时其内存值或磁盘可能已变化，因此仍须恢复旧值。
+      if (!await LanguageService.saveLanguage(language)) {
+        LanguageService.pendingRestore = previous;
+        await LanguageService.restorePendingLanguage();
+        return false;
+      }
+      if (!LanguageService.setPreferredLanguage(language)) {
+        LanguageService.pendingRestore = previous;
+        await LanguageService.restorePendingLanguage();
+        return false;
+      }
+      if (language === LanguageService.LANG_FOLLOW_SYSTEM) {
+        // 'default' 的官方刷新时机是下次启动；补一步系统语言应用实现即时切换。
+        LanguageService.applySystemLanguageForRefresh();
+      }
       const signal: number = AppStorage.get<number>(KEY_LANGUAGE_REFRESH_SIGNAL) ?? 0;
       AppStorage.setOrCreate(KEY_LANGUAGE_REFRESH_SIGNAL, signal + 1);
+      return true;
+    } finally {
+      LanguageService.saving = false;
     }
-    return saved;
+  }
+
+  /** 同时处理返回 false 和异常，保证失败走恢复而不是遗留未确认偏好。 */
+  private static async saveLanguage(language: string): Promise<boolean> {
+    try {
+      return await PreferencesUtil.putString(AppContextStore.getInstance().getContext(),
+        LanguageService.KEY_APP_LANGUAGE, language);
+    } catch (err) {
+      const message: string = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, 'save language failed: %{public}s', message);
+      return false;
+    }
+  }
+
+  /** 恢复失败保留待办并阻止本服务继续写入；不承诺跨进程事务。 */
+  private static async restorePendingLanguage(): Promise<boolean> {
+    const previous: string | null = LanguageService.pendingRestore;
+    if (previous === null) return true;
+    if (!await LanguageService.saveLanguage(previous)) return false;
+    LanguageService.pendingRestore = null;
+    return true;
   }
 
   /** 调用系统接口设置应用偏好语言；入参非法或系统不支持时返回 false。 */
