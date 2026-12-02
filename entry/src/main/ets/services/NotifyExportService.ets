@@ -78,16 +78,34 @@ export class NotifyExportService {
     // 导出固定调用时的来源和选择；初始化、查库及系统选择器等待期间不跟随页面变化。
     const keys: string[] = Array.from(new Set<string>(deviceKeys));
     const ids: Set<string> = new Set<string>(selectedIds);
+    const visible: Set<string> = new Set<string>(keys);
+    const idsByDevice: Map<string, number[]> = new Map<string, number[]>();
+    // 仅接受 notifyIdentity 的规范复合身份，不合并不同来源的相同数字 ID。
+    for (const identity of Array.from(ids)) {
+      try {
+        const parsed: Object = JSON.parse(identity);
+        if (!(parsed instanceof Array) || parsed.length !== 2 || typeof parsed[0] !== 'string' ||
+          typeof parsed[1] !== 'number' || !Number.isSafeInteger(parsed[1] as number) ||
+          JSON.stringify(parsed) !== identity || !visible.has(parsed[0] as string)) continue;
+        const sourceKey: string = parsed[0] as string;
+        const sourceIds: number[] = idsByDevice.get(sourceKey) ?? [];
+        sourceIds.push(parsed[1] as number);
+        idsByDevice.set(sourceKey, sourceIds);
+      } catch (_ignore) {
+        // 非法选择不会扩大到整来源或其它来源查询。
+      }
+    }
     await ServerManager.getInstance().ensureLoaded();
     const deviceKey: string = await ServerManager.getInstance().getCurrentDeviceKey(null);
     if (!deviceKey || deviceKey.length === 0) {
       return -1;
     }
-    // 从本地缓存加载所有可见 device_keys 的消息，再按选中身份过滤，
-    // 确保未加载到列表内存的历史消息也能被导出
+    // 按原来源顺序读取已选身份，覆盖未加载历史，但跳过没有选中项的来源。
     const all: NotifyMessage[] = [];
     for (let i = 0; i < keys.length; i++) {
-      const portion: NotifyMessage[] | null = await MessageCacheStore.loadAllForExport(keys[i]);
+      const sourceIds: number[] | undefined = idsByDevice.get(keys[i]);
+      if (sourceIds === undefined) continue;
+      const portion: NotifyMessage[] | null = await MessageCacheStore.loadAllForExport(keys[i], sourceIds);
       if (portion === null) throw new Error(tr($r('app.string.nexport_read_failed')));
       all.push(...portion);
     }

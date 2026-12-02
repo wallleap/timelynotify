@@ -15,7 +15,7 @@ function fixture() {
     markdown: '**Markdown**', priority: 0, date: '', createdAt: '2026-01-01', icon: '', image: '',
     group: '', inboxContent: [], ciphertext: '', iv: '', archive: true, expiresAt: 0,
     subtitle: '', url: 'https://test.invalid', copy: 'test-copy', autoCopy: false });
-  const state = { portions: new Map([['a', [message('a', 1)]], ['b', [message('b', 2)]]]), reads: [],
+  const state = { portions: new Map([['a', [message('a', 1)]], ['b', [message('b', 2)]]]), reads: [], requests: [],
     key: 'test-key', saveCalls: 0, uris: ['test://selected.txt'], saveError: false,
     openError: false, writeError: false, closeError: false, shortWrite: false,
     opens: 0, closes: 0, writes: 0, openMode: 0, savedText: '', ensureHold: null, toasts: [] };
@@ -36,9 +36,11 @@ function fixture() {
       '@kit.PerformanceAnalysisKit': { hilog: { warn() {}, info() {} } },
       '../model/NotifyMessage': {}, '../utils/NotifyIdentity': { notifyIdentity: identity,
         originalDeviceKey: key => key, compareNotifyOrder: (a, b) => b.id - a.id },
-      './MessageCacheStore': { MessageCacheStore: { loadAllForExport: async key => {
+      './MessageCacheStore': { MessageCacheStore: { loadAllForExport: async (key, ids) => {
+        state.requests.push({ key, ids: ids === undefined ? undefined : [...ids] });
         state.reads.push(key); const value = state.portions.get(key); if (value instanceof Error) throw value;
-        return value ?? null;
+        return value === null || value === undefined ? null :
+          ids === undefined ? value : value.filter(message => ids.includes(message.id));
       } } },
       './ServerManager': { ServerManager: { getInstance: () => ({ ensureLoaded: async () => {
         if (state.ensureHold) await state.ensureHold;
@@ -134,7 +136,21 @@ test('重复来源及重复选择不重复导出，同数字 ID 的不同来源�
   const f = fixture();
   f.state.portions.get('b')[0].id = 1;
   const count = await f.run(['a', 'b', 'a'], ['["a",1]', '["a",1]']);
-  assert.equal(count, 1); assert.deepEqual(f.state.reads, ['a', 'b']);
+  assert.equal(count, 1); assert.deepEqual(f.state.reads, ['a']);
+  assert.deepEqual(f.state.requests, [{ key: 'a', ids: [1] }]);
+});
+
+test('只读取可见来源内规范已选身份，不访问未选来源或使用无界读取', async () => {
+  const f = fixture(); f.state.portions.set('b', new Error('unselected-source-must-not-read'));
+  assert.equal(await f.run(['a', 'b'], ['["a",1]', '["hidden",1]', 'bad-json', '[ "a",1 ]']), 1);
+  assert.deepEqual(f.state.requests, [{ key: 'a', ids: [1] }]);
+});
+
+test('跨来源同 ID 分别传递，保留原来源顺序和读取失败中止规则', async () => {
+  const f = fixture(); f.state.portions.get('b')[0].id = 1;
+  assert.equal(await f.run(['b', 'a'], ['["a",1]', '["b",1]']), 2);
+  assert.deepEqual(f.state.requests, [{ key: 'b', ids: [1] }, { key: 'a', ids: [1] }]);
+  assert.deepEqual(JSON.parse(f.state.savedText).map(m => m.extras.device_key), ['b', 'a']);
 });
 
 test('未注册状态保持原有 -1 返回与页面提示，不打开保存选择器', async () => {

@@ -465,26 +465,46 @@ export class MessageCacheStore {
     }
   }
 
-  /** 导出当前服务器全部未过期的本地通知，不受列表分页和分组加载数量限制。 */
-  static async loadAllForExport(deviceKey: string): Promise<NotifyMessage[] | null> {
+  /** 不传 ID 时读取来源内全部未过期历史；传入时只读已选 ID，空数组不能退化为全量。 */
+  static async loadAllForExport(deviceKey: string, selectedIds?: number[]): Promise<NotifyMessage[] | null> {
+    // 在首次 await 前固定去重后的有效 ID，避免外部数组变化扩大读取范围。
+    const ids: number[] | undefined = selectedIds === undefined ? undefined :
+      Array.from(new Set<number>(selectedIds.filter((id: number) => Number.isSafeInteger(id))));
+    if (ids !== undefined && ids.length === 0) return [];
     const db = await MessageCacheStore.getStore();
     if (!db) {
       return null;
     }
     try {
-      const sql: string = `SELECT * FROM ${TABLE_MSG} WHERE device_key=? ` +
-        `AND (expires_at=0 OR expires_at>?) ORDER BY timestamp DESC, id DESC`;
-      const rs: relationalStore.ResultSet = await db.querySql(sql, [deviceKey, Date.now()]);
       const messages: NotifyMessage[] = [];
-      try {
-        if (rs.goToFirstRow()) {
-          do {
-            messages.push(rowToMessage(rs));
-          } while (rs.goToNextRow());
+      // 各批使用同一过期判断时刻；不额外开启跨批事务或修改数据库结构。
+      const now: number = Date.now();
+      const batches: number[][] = [];
+      if (ids === undefined) {
+        batches.push([]);
+      } else {
+        for (let offset: number = 0; offset < ids.length; offset += 500) {
+          batches.push(ids.slice(offset, offset + 500));
         }
-      } finally {
-        rs.close();
       }
+      for (const batch of batches) {
+        const idClause: string = ids === undefined ? '' : `AND id IN (${batch.map(() => '?').join(',')}) `;
+        const args: Array<string | number> = [deviceKey, ...batch, now];
+        const sql: string = `SELECT * FROM ${TABLE_MSG} WHERE device_key=? ` + idClause +
+          `AND (expires_at=0 OR expires_at>?) ORDER BY timestamp DESC, id DESC`;
+        const rs: relationalStore.ResultSet = await db.querySql(sql, args);
+        try {
+          if (rs.goToFirstRow()) {
+            do {
+              messages.push(rowToMessage(rs));
+            } while (rs.goToNextRow());
+          }
+        } finally {
+          rs.close();
+        }
+      }
+      // 输入顺序和批次边界不改变原有来源内的时间、ID 倒序。
+      messages.sort(compareNotifyOrder);
       return messages;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'loadAllForExport 失败：%{public}s', formatError(err));
