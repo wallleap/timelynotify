@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-02T07:38:10Z",
+  "updated_at": "2026-12-02T08:02:25Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -87,9 +87,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "62be7c90d6ea5ced90d1e8f4956c0d22e89bfd591b23564d60baac707cd8d81d",
-      "size": 68226,
-      "normalized_sha256": "62be7c90d6ea5ced90d1e8f4956c0d22e89bfd591b23564d60baac707cd8d81d"
+      "sha256": "246c4c9b9682db90f7260deab77b01da1ba14d64ab5d2a4b31383be9ebe3d06b",
+      "size": 69069,
+      "normalized_sha256": "246c4c9b9682db90f7260deab77b01da1ba14d64ab5d2a4b31383be9ebe3d06b"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "a2ad1cc73c53a7a4b8824bd6ed6fbc972277503b0dd0bdefd5507f36f27d0e53",
-      "size": 63313,
-      "normalized_sha256": "a2ad1cc73c53a7a4b8824bd6ed6fbc972277503b0dd0bdefd5507f36f27d0e53"
+      "sha256": "f51b5c2244e0e789ba85d8f21eed01c75650f69d94477fc97148029024c56a6c",
+      "size": 63734,
+      "normalized_sha256": "f51b5c2244e0e789ba85d8f21eed01c75650f69d94477fc97148029024c56a6c"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -621,9 +621,9 @@
     },
     "entry/src/main/ets/services/MessageCacheStore.ets": {
       "role": "index",
-      "sha256": "96169e06f93ee9c80e491092b5edce79210037e44ad589568d9fcc6d783bd69e",
-      "size": 58870,
-      "normalized_sha256": "96169e06f93ee9c80e491092b5edce79210037e44ad589568d9fcc6d783bd69e"
+      "sha256": "26207d3fb6f53dd10fd88bafa5174e8471398c41cf210f9ef6dbc27754647598",
+      "size": 60398,
+      "normalized_sha256": "26207d3fb6f53dd10fd88bafa5174e8471398c41cf210f9ef6dbc27754647598"
     },
     "entry/src/main/ets/services/MessageCryptoService.ets": {
       "role": "index",
@@ -1595,6 +1595,12 @@
       "sha256": "6941cbe7bf769067b4a2c09abbc39a6029171f6a7ca8e64fa4d4dcf7066ee07c",
       "size": 10449,
       "normalized_sha256": "6941cbe7bf769067b4a2c09abbc39a6029171f6a7ca8e64fa4d4dcf7066ee07c"
+    },
+    "scripts/selected-group-query.test.cjs": {
+      "role": "index",
+      "sha256": "b7f4be4d2919a26b5a39ff670ed2dec64640dd621d77e6e03fd0176ac2d1bde0",
+      "size": 6949,
+      "normalized_sha256": "b7f4be4d2919a26b5a39ff670ed2dec64640dd621d77e6e03fd0176ac2d1bde0"
     },
     "scripts/selection-actions.test.cjs": {
       "role": "index",

@@ -1270,33 +1270,61 @@ export class MessageCacheStore {
   /**
    * 统计指定 device_keys 下，每个 group_key 中被选中的消息数量。
    * selectedIds 为 JSON.stringify([deviceKey, id]) 格式的身份字符串数组。
-   * 只查询 group_key、device_key、id 三列，避免加载完整消息对象。
+   * 按来源及已选 ID 命中复合主键，每批只返回 SQL 分组计数，避免扫描未选历史。
    */
   static async getSelectedGroupCounts(deviceKeys: string[], selectedIds: string[]): Promise<Map<string, number>> {
     const counts: Map<string, number> = new Map<string, number>();
+    const visible: Set<string> = new Set<string>(deviceKeys);
+    const idsByDevice: Map<string, Set<number>> = new Map<string, Set<number>>();
+    for (const identity of selectedIds) {
+      try {
+        const parsed: Object = JSON.parse(identity);
+        // 仍按 notifyIdentity 的规范字符串精确匹配，不能把非法或非规范身份转成另一条通知。
+        if (!(parsed instanceof Array) || parsed.length !== 2 || typeof parsed[0] !== 'string' ||
+          typeof parsed[1] !== 'number' || !Number.isSafeInteger(parsed[1] as number) ||
+          JSON.stringify(parsed) !== identity || !visible.has(parsed[0] as string)) continue;
+        const deviceKey: string = parsed[0] as string;
+        const ids: Set<number> = idsByDevice.get(deviceKey) ?? new Set<number>();
+        ids.add(parsed[1] as number);
+        idsByDevice.set(deviceKey, ids);
+      } catch (_ignore) {
+        // 无效选择只跳过当前项，不生成放宽范围的 SQL。
+      }
+    }
+    if (idsByDevice.size === 0) return counts;
     const db = await MessageCacheStore.getStore();
-    if (!db || deviceKeys.length === 0 || selectedIds.length === 0) {
+    if (!db) {
       return counts;
     }
     try {
-      const placeholders: string = deviceKeys.map(() => '?').join(',');
-      const selectedSet: Set<string> = new Set<string>(selectedIds);
-      const rs: relationalStore.ResultSet = await db.querySql(
-        `SELECT group_key, device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders})`, deviceKeys);
-      if (rs.goToFirstRow()) {
-        const gkIdx: number = rs.getColumnIndex('group_key');
-        const dkIdx: number = rs.getColumnIndex('device_key');
-        const idIdx: number = rs.getColumnIndex('id');
-        do {
-          const identity: string = JSON.stringify([rs.getString(dkIdx), rs.getLong(idIdx)]);
-          if (selectedSet.has(identity)) {
-            const gk: string = rs.getString(gkIdx);
-            counts.set(gk, (counts.get(gk) ?? 0) + 1);
+      // 与现有复合主键批量操作一致，每批 500 个 ID 加一个来源参数。
+      const batchSize: number = 500;
+      for (const deviceKey of Array.from(idsByDevice.keys())) {
+        const ids: number[] = Array.from(idsByDevice.get(deviceKey)!);
+        for (let offset: number = 0; offset < ids.length; offset += batchSize) {
+          const batch: number[] = ids.slice(offset, offset + batchSize);
+          const placeholders: string = batch.map(() => '?').join(',');
+          const args: Array<string | number> = [deviceKey, ...batch];
+          const rs: relationalStore.ResultSet = await db.querySql(
+            `SELECT group_key, COUNT(*) AS cnt FROM ${TABLE_MSG} ` +
+            `WHERE device_key=? AND id IN (${placeholders}) GROUP BY group_key`, args);
+          try {
+            if (rs.goToFirstRow()) {
+              const gkIdx: number = rs.getColumnIndex('group_key');
+              const countIdx: number = rs.getColumnIndex('cnt');
+              do {
+                const groupKey: string = rs.getString(gkIdx);
+                counts.set(groupKey, (counts.get(groupKey) ?? 0) + rs.getLong(countIdx));
+              } while (rs.goToNextRow());
+            }
+          } finally {
+            rs.close();
           }
-        } while (rs.goToNextRow());
+        }
       }
-      rs.close();
     } catch (err) {
+      // 任一批次失败都不能把部分分组计数当作完整结果交付。
+      counts.clear();
       hilog.warn(DOMAIN, TAG, 'getSelectedGroupCounts 失败：%{public}s', formatError(err));
     }
     return counts;
