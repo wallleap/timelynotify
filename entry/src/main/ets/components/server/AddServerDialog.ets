@@ -130,22 +130,34 @@ export struct AddServerDialog {
   }
 
   private async confirm(): Promise<void> {
+    if (this.adding) return;
     const url: string = this.inputURL.trim();
     if (!url) {
       showToast(this.getUIContext(), $r('app.string.srvadd_toast_input_url'));
       return;
     }
+    // 固定本次输入，等待校验或保存时不读取后续修改的表单值。
+    const name: string = this.inputName.trim();
+    const token: string = this.inputToken.trim();
     this.adding = true;
-    const mgr: ServerManager = ServerManager.getInstance();
-    const errMsg: string = await mgr.validateAndPing(url);
-    if (errMsg.length > 0) {
-      showToast(this.getUIContext(), errMsg);
-      this.adding = false;
+    let entry: ServerEntry | null = null;
+    try {
+      const mgr: ServerManager = ServerManager.getInstance();
+      const errMsg: string = await mgr.validateAndPing(url);
+      if (errMsg.length > 0) {
+        showToast(this.getUIContext(), errMsg);
+        return;
+      }
+      // Token 随条目一起交给管理器保存，首次同步不能先读取到默认 Token。
+      entry = await mgr.addServer(null, url, name, token);
+    } catch (_err) {
+      // 不输出表单、鉴权或异常正文；保留输入供用户重试。
+      hilog.warn(DOMAIN, TAG, '添加服务器校验或保存失败');
+      showToast(this.getUIContext(), $r('app.string.srvadd_toast_add_failed'));
       return;
+    } finally {
+      this.adding = false;
     }
-    // Token 随条目一起交给管理器保存，首次同步不能先读取到默认 Token。
-    const entry: ServerEntry | null = await mgr.addServer(null, url, this.inputName.trim(), this.inputToken.trim());
-    this.adding = false;
     if (entry) {
       showToast(this.getUIContext(), $r('app.string.srvadd_toast_added'), 1200);
       this.close();

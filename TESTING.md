@@ -45,6 +45,19 @@ hdc -t "$HDC_TARGET" shell aa test -b cn.oicode.timelynotify -m entry_test \
 
 `HDC_TARGET` 须按实际连接标识调整。签名、设备权限或原生能力不满足时应如实报告，不删除权限、模拟原生成功或把未执行写成通过。判断结果须检查 `OHOS_REPORT_RESULT` 的运行数量、Failure、Error、Pass 和 Ignore，以及 `TestFinished-ResultCode`。
 
+## 添加服务器的保存边界
+
+添加服务器时，新列表及当前选中 ID 全部保存确认后，才更新运行时列表、发布变更和启动注册。添加已有地址时，非空 Token 与选中项同样先保存；留空不清除旧 Token，不改变已有名称和设备 Key。失败返回空结果，不显示成功、不启动注册；添加弹窗保留输入并释放忙状态，可重试，重复点击不会并发提交。
+
+添加与 Key、Token、重命名共用保存队列，候选基于队列执行时的最新状态；失败时恢复已尝试的原分区，恢复未完成则沿用待恢复门禁，后续保存先补试恢复。独立切换或删除在等待期间改变目标时，旧添加候选不覆盖新运行时状态。该保护为进程内补偿，不是跨多个 Preferences 写入的崩溃原子事务；恢复也失败时若进程中断或其它写入刷盘，磁盘仍可能保留部分候选。不改存储格式、迁移历史数据或保证其它服务的 Preferences 写入互斥；独立切换及删除的保存失败问题另行处理。
+
+`scripts/server-add.test.cjs` 转译真实管理器并提取实际弹窗确认方法，用整份缓存 flush 的内存／磁盘替身注入 put、flush、异常及恢复失败，覆盖重试、已有地址 Token、并发去重、与 Key／名称更新排队及切换期间的旧结果隔离。地址和凭据均为虚构，不访问真实服务器或应用库，不替代真机存储故障和弹窗交互验证：
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/server-add.test.cjs
+```
+
 ## 防止测试自身误判的回归
 
 `scripts/crypto-instrument.test.cjs` 转译并执行设备测试源码，用 Node 密码实现检查固定向量及断言流程，并注入能力缺失、解密环境错误、无关 IV 错误和错误接受篡改标签的情况。它验证这些故障会让用例失败，不代表 Harmony 原生密码测试已执行。

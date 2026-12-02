@@ -726,35 +726,86 @@ export class ServerManager {
   // 添加时携带 Token 完成首次保存，再发布变更和注册；已有地址留空不清除原 Token。
   async addServer(context: common.Context | null, rawURL: string, name: string,
     clientToken: string = ''): Promise<ServerEntry | null> {
-    const ctx: common.Context | null = resolveContext(context);
     const normalized: string = normalizeBaseURL(rawURL);
-    if (!normalized) {
+    if (!normalized) return null;
+    // 固定调用输入；排队期间仍须基于最新已确认列表构造候选。
+    const token: string = clientToken.trim();
+    const displayName: string = name.trim();
+    await this.ensureLoaded();
+    try {
+      return await this.serializePersistence(() =>
+        this.commitServerAddition(resolveContext(context), normalized, displayName, token));
+    } catch (_err) {
+      hilog.warn(DOMAIN, TAG, '添加服务器保存失败');
       return null;
     }
-    const token: string = clientToken.trim();
+  }
+
+  /** 添加及已有地址的 Token/选中项必须全部确认写盘后才对外发布。 */
+  private async commitServerAddition(ctx: common.Context | null, normalized: string, name: string,
+    token: string): Promise<ServerEntry | null> {
+    if (!await this.restorePendingPartitionWrites(ctx)) return null;
     const existed: ServerEntry | null = this.findByBaseURL(normalized);
-    if (existed) {
-      if (token.length > 0 && existed.clientToken !== token) {
-        existed.clientToken = token;
-        // switchTo 对当前条目直接返回，需显式保存并通知 Token 变化。
-        if (this.currentId === existed.id) {
-          await this.persist(ctx);
-          this.emitChange();
-          return existed;
+    const entry: ServerEntry = existed ?? new ServerEntry(genId(), name, normalized, false, '', token);
+    const previousServers: ServerEntry[] = this.servers.slice();
+    const previousId: string = this.currentId;
+    const previousCustoms: string = this.customServersJson();
+    const previousToken: string = entry.clientToken;
+    const tokenChanged: boolean = existed !== null && token.length > 0 && token !== previousToken;
+    const selectionChanged: boolean = previousId !== entry.id;
+    const storageKeys: string[] = [];
+    const previousValues: string[] = [];
+    const candidateValues: string[] = [];
+    if (!existed || tokenChanged) {
+      const builtin: boolean = entry.isBuiltIn;
+      storageKeys.push(builtin ? ServerManager.KEY_BUILTIN_CLIENT_TOKENS : PreferencesUtil.KEY_SERVER_LIST_JSON);
+      previousValues.push(builtin ? this.builtinClientTokensJson() : previousCustoms);
+      candidateValues.push(builtin ? this.builtinClientTokensJson(entry.id, token) :
+        this.customServersJson(entry.id, undefined, token, undefined, existed ? previousServers : [...previousServers, entry]));
+    }
+    if (selectionChanged) {
+      storageKeys.push(PreferencesUtil.KEY_SERVER_CURRENT_ID);
+      previousValues.push(previousId);
+      candidateValues.push(entry.id);
+    }
+    // 独立切换/删除尚未纳入提交队列，等待写盘时它们可能改变目标；不可用旧快照覆盖新状态。
+    const snapshotCurrent = (): boolean => {
+      if (this.currentId !== previousId || this.servers.length !== previousServers.length ||
+        this.customServersJson() !== previousCustoms || entry.clientToken !== previousToken) return false;
+      for (let i: number = 0; i < previousServers.length; i++) {
+        if (this.servers[i] !== previousServers[i]) return false;
+      }
+      return true;
+    };
+    let attempted: number = 0;
+    try {
+      for (let i: number = 0; i < storageKeys.length; i++) {
+        attempted = i + 1;
+        if (!await PreferencesUtil.putString(ctx, storageKeys[i], candidateValues[i]) || !snapshotCurrent()) {
+          throw new Error('Server addition not committed');
         }
       }
-      await this.switchTo(ctx, existed.id);
-      return existed;
+    } catch (_err) {
+      // flush 失败仍可能留下候选缓存；所有已尝试分区先恢复，失败项留在既有门禁中供下次重试。
+      for (let i: number = 0; i < attempted; i++) {
+        this.pendingPartitionRestores.set(storageKeys[i], previousValues[i]);
+      }
+      await this.restorePendingPartitionWrites(ctx);
+      return null;
     }
-    const id: string = genId();
-    const entry = new ServerEntry(id, name ? name.trim() : '', normalized, false, '', token);
-    this.servers.push(entry);
-    this.currentId = id;
-    await this.persist(ctx);
-    hilog.info(DOMAIN, TAG, '新增服务器：id=%{public}s url=%{public}s', entry.id, entry.baseURL);
-    this.emitChange();
-    // 新 server 的 deviceKey 为空，异步触发注册（与 switchTo 保持一致）
-    this.syncKeyForServerAsync(ctx, id);
+    if (!existed) this.servers.push(entry);
+    if (tokenChanged) entry.clientToken = token;
+    this.currentId = entry.id;
+    if (!existed || tokenChanged || selectionChanged) this.emitChange();
+    if (!existed || selectionChanged) {
+      // 使用已提交条目的地址，不依赖可能被监听回调切换的全局当前地址。
+      try {
+        DeviceRegisterService.getInstance().syncKeyForServer(ctx, entry.id, entry.baseURL, entry.deviceKey)
+          .catch(() => { hilog.warn(DOMAIN, TAG, '添加服务器后的注册失败，等待同步重试'); });
+      } catch (_err) {
+        hilog.warn(DOMAIN, TAG, '添加服务器后的注册未启动，等待同步重试');
+      }
+    }
     return entry;
   }
 
@@ -876,10 +927,11 @@ export class ServerManager {
   }
 
   /** 构造候选 JSON，不修改外部正在读取的 ServerEntry。 */
-  private customServersJson(serverId: string = '', deviceKey?: string, clientToken?: string, name?: string): string {
+  private customServersJson(serverId: string = '', deviceKey?: string, clientToken?: string, name?: string,
+    servers: ServerEntry[] = this.servers): string {
     const customs: ServerEntryJson[] = [];
-    for (let i = 0; i < this.servers.length; i++) {
-      const s: ServerEntry = this.servers[i];
+    for (let i = 0; i < servers.length; i++) {
+      const s: ServerEntry = servers[i];
       if (!s.isBuiltIn) {
         const j = new ServerEntryJson();
         j.id = s.id;
