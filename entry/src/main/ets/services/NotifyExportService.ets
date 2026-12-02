@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { NotifyMessage } from '../model/NotifyMessage';
@@ -72,7 +73,11 @@ export class ExportAllResult {
 
 /** 选中通知的系统文件导出服务，保持页面只负责触发与提示。 */
 export class NotifyExportService {
+  /** 正数为成功条数，0 仅表示取消，-1 保留未注册语义；读取及文件失败拒绝，由页面提示。 */
   static async exportSelected(context: common.UIAbilityContext, deviceKeys: string[], selectedIds: string[]): Promise<number> {
+    // 导出固定调用时的来源和选择；初始化、查库及系统选择器等待期间不跟随页面变化。
+    const keys: string[] = Array.from(new Set<string>(deviceKeys));
+    const ids: Set<string> = new Set<string>(selectedIds);
     await ServerManager.getInstance().ensureLoaded();
     const deviceKey: string = await ServerManager.getInstance().getCurrentDeviceKey(null);
     if (!deviceKey || deviceKey.length === 0) {
@@ -81,17 +86,18 @@ export class NotifyExportService {
     // 从本地缓存加载所有可见 device_keys 的消息，再按选中身份过滤，
     // 确保未加载到列表内存的历史消息也能被导出
     const all: NotifyMessage[] = [];
-    for (let i = 0; i < deviceKeys.length; i++) {
-      const portion: NotifyMessage[] | null = await MessageCacheStore.loadAllForExport(deviceKeys[i]);
-      if (portion) {
-        all.push(...portion);
-      }
+    for (let i = 0; i < keys.length; i++) {
+      const portion: NotifyMessage[] | null = await MessageCacheStore.loadAllForExport(keys[i]);
+      if (portion === null) throw new Error(tr($r('app.string.nexport_read_failed')));
+      all.push(...portion);
     }
-    const ids: Set<string> = new Set<string>(selectedIds);
     const selected: NotifyMessage[] = all.filter((message: NotifyMessage) => ids.has(notifyIdentity(message)));
     if (selected.length === 0) {
-      return 0;
+      throw new Error(tr($r('app.string.nexport_none')));
     }
+    // 保存选择器打开前完成序列化；UTF-8 字节长度用于判断实际写入是否完整。
+    const text: string = NotifyExportService.serializeMessages(selected, deviceKey);
+    const expectedBytes: number = util.TextEncoder.create('utf-8').encodeInto(text).length;
     const options = new picker.DocumentSaveOptions();
     options.newFileNames = [`timelynotify_selected_${NotifyExportService.fileTime(new Date())}.txt`];
     options.fileSuffixChoices = [tr($r('app.string.nexport_txt_file_type'))];
@@ -99,28 +105,14 @@ export class NotifyExportService {
     if (uris.length === 0) {
       return 0;
     }
-    // fileIo.openSync/writeSync/closeSync 均可能抛异常（URI 无效 / 权限缺失 / IO 错误），
-    // 用 try/catch/finally 三段处理：打开失败直接返回；写入失败关闭后返回；最终确保 fd 关闭
-    let file: fileIo.File;
+    // Picker 已交付用户选定的目标；覆盖时截断旧尾部。失败不伪装成取消，也不删除目标文件。
+    const file: fileIo.File = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
     try {
-      file = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      hilog.warn(DOMAIN, EXPORT_TAG, '导出文件打开失败：%{public}s', msg);
-      return 0;
-    }
-    try {
-      fileIo.writeSync(file.fd, NotifyExportService.serializeMessages(selected, deviceKey));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      hilog.warn(DOMAIN, EXPORT_TAG, '导出文件写入失败：%{public}s', msg);
-      return 0;
+      const written: number = fileIo.writeSync(file.fd, text);
+      if (written !== expectedBytes) throw new Error(tr($r('app.string.nexport_failed')));
     } finally {
-      try {
-        fileIo.closeSync(file);
-      } catch (_ignore) {
-        // 忽略关闭失败（fd 已无效或已关闭）
-      }
+      // 写入异常也关闭；关闭失败同样拒绝，不能在文件未确认完成时提示成功。
+      fileIo.closeSync(file);
     }
     return selected.length;
   }
