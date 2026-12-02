@@ -286,8 +286,17 @@ export class DeviceRegisterService {
   getRegistrationError(serverId: string, baseURL: string, savedDeviceKey: string): string {
     const target: ServerEntry | undefined = ServerManager.getInstance().getList()
       .find((server: ServerEntry) => server.id === serverId);
-    return this.registrationErrors.get(JSON.stringify([serverId, baseURL, savedDeviceKey, target?.deviceKey ?? ''])) ??
+    // 查询入口供普通同步使用；旧地址或已删除目标不能交付历史诊断。
+    if (!target || target.baseURL !== baseURL) return tr($r('app.string.devreg_register_incomplete'));
+    const taskKey: string = this.registrationTaskKey(serverId, baseURL, savedDeviceKey, target.deviceKey, false);
+    return this.registrationErrors.get(taskKey) ??
       tr($r('app.string.devreg_register_incomplete'));
+  }
+
+  /** 任务去重与错误读写共用完整目标身份，普通同步与强制重绑不能混用。 */
+  private registrationTaskKey(serverId: string, baseURL: string, savedDeviceKey: string,
+    expectedCurrentKey: string, rebindExisting: boolean): string {
+    return JSON.stringify([serverId, baseURL, savedDeviceKey, expectedCurrentKey, rebindExisting]);
   }
 
   /** 同一目标只允许一次注册；下次重试在前一次任务结束后重新发起。 */
@@ -297,7 +306,7 @@ export class DeviceRegisterService {
     const target: ServerEntry | undefined = ServerManager.getInstance().getList()
       .find((server: ServerEntry) => server.id === serverId);
     const expectedCurrentKey: string = target?.deviceKey ?? '';
-    const taskKey: string = JSON.stringify([serverId, baseURL, savedDeviceKey, expectedCurrentKey, rebindExisting]);
+    const taskKey: string = this.registrationTaskKey(serverId, baseURL, savedDeviceKey, expectedCurrentKey, rebindExisting);
     const existing: Promise<string | null> | undefined = this.registrationTasks.get(taskKey);
     if (existing) return existing;
     this.registrationErrors.delete(taskKey);
