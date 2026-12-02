@@ -1,0 +1,162 @@
+/* 提取真实通知页计数与生命周期方法；数据库用可控延迟替身，不加载 ArkUI。 */
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const ts = require(process.env.TYPESCRIPT_PATH || 'typescript');
+const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/views/NotifyView.ets'), 'utf8');
+
+/** 方法顶层结束符保持两格缩进；只转译实际方法，避免复制业务实现。 */
+function method(name, optional = false) {
+  const match = new RegExp(`^  (?:private )?(?:async )?${name}\\(`, 'm').exec(source);
+  if (!match && optional) return '';
+  assert.ok(match, `缺少真实方法 ${name}`);
+  const end = source.indexOf('\n  }', match.index);
+  assert.ok(end > match.index);
+  return source.slice(match.index, end + 4);
+}
+
+/** 可控 resolve/reject 让新旧查询以任意顺序完成。 */
+function fixture() {
+  const pending = [];
+  const names = ['refreshSelectedGroupCounts', 'onSelectedIdsChanged', 'onIsEditingChanged',
+    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear'];
+  const code = `class Harness { ${names.map(name => method(name)).join('\n')}
+    ${method('invalidateSelectedGroupCounts', true)} }; exports.Harness = Harness;`;
+  const module = { exports: {}, MessageCacheStore: { getSelectedGroupCounts: (keys, ids) =>
+    new Promise((resolve, reject) => { pending.push({ keys, ids, resolve, reject }); }) },
+    hilog: { warn() {} }, DOMAIN: 0, TAG: 'test', display: { off() {} },
+    AppStorage: { setOrCreate() {} }, KEY_NOTIFY_SEARCH_BACK_ACTIVE: 'search', HoldingHandService: { stop() {} },
+    clearTimeout() {} };
+  vm.runInNewContext(ts.transpileModule(code, { compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+  } }).outputText, module);
+  const view = new module.exports.Harness();
+  Object.assign(view, { selectedIds: ['test-id-1'], selectedGroupCounts: new Map([['previous', 1]]),
+    selectedGroupCountGeneration: 0, holdingHandViewMounted: true, isEditing: true,
+    indexPageVisible: true, homeTabIndex: 0, keys: ['test-source'], loadSeq: 0,
+    getVisibleHistoryKeys() { return this.keys; }, updateHoldingHandSubscription() {}, onSyncRevisionChanged() {},
+    cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},
+    stopSearchScrollSampling() {}, searchSeq: 0, searchBackTimer: -1, searchTimer: -1,
+    groupSwitchTimer: -1, scrollToBottomTimer: -1 });
+  return { view, pending, run: () => view.refreshSelectedGroupCounts() };
+}
+
+test('旧计数后返回时不能覆盖较新选择的结果', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.selectedIds = ['test-id-2'];
+  const latest = f.run();
+  f.pending[1].resolve(new Map([['new-group', 1]]));
+  await latest;
+  f.pending[0].resolve(new Map([['old-group', 1]]));
+  await old;
+  assert.deepEqual([...f.view.selectedGroupCounts], [['new-group', 1]]);
+});
+
+test('取消全部选择后迟到结果不能重新填充计数', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.selectedIds = [];
+  await f.run();
+  f.pending[0].resolve(new Map([['old-group', 1]]));
+  await old;
+  assert.equal(f.view.selectedGroupCounts.size, 0);
+});
+
+for (const change of ['selection', 'scope', 'editing', 'mounted', 'page', 'tab']) {
+  test(`${change} 变化后，旧计数结果不得回写`, async () => {
+    const f = fixture();
+    const old = f.run();
+    if (change === 'selection') f.view.selectedIds = ['test-id-2'];
+    if (change === 'scope') f.view.keys = ['other-source'];
+    if (change === 'editing') f.view.isEditing = false;
+    if (change === 'mounted') f.view.holdingHandViewMounted = false;
+    if (change === 'page') f.view.indexPageVisible = false;
+    if (change === 'tab') f.view.homeTabIndex = 1;
+    f.pending[0].resolve(new Map([['stale', 99]]));
+    await old;
+    assert.equal(f.view.selectedGroupCounts.has('stale'), false);
+  });
+}
+
+test('没有可见来源时清空旧计数，不发查询', async () => {
+  const f = fixture();
+  f.view.keys = [];
+  await f.run();
+  assert.equal(f.view.selectedGroupCounts.size, 0);
+  assert.equal(f.pending.length, 0);
+});
+
+test('退出再进入同一多选集合也不能接收旧会话计数', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.exitEditMode();
+  f.view.enterEditMode();
+  f.view.selectedIds = ['test-id-1'];
+  f.pending[0].resolve(new Map([['stale-session', 1]]));
+  await old;
+  assert.equal(f.view.selectedGroupCounts.has('stale-session'), false);
+});
+
+test('页面隐藏再返回后重新查询，旧页结果不能越过新页结果', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.indexPageVisible = false;
+  f.view.onPageVisibleChanged();
+  f.view.indexPageVisible = true;
+  f.view.onPageVisibleChanged();
+  assert.equal(f.pending.length, 2);
+  f.pending[1].resolve(new Map([['returned-page', 1]]));
+  await Promise.resolve();
+  f.pending[0].resolve(new Map([['hidden-page', 1]]));
+  await old;
+  assert.deepEqual([...f.view.selectedGroupCounts], [['returned-page', 1]]);
+});
+
+test('组件卸载再挂载后相同选择也不接收卸载前的结果', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.aboutToDisappear();
+  f.view.holdingHandViewMounted = true;
+  f.pending[0].resolve(new Map([['unmounted', 1]]));
+  await old;
+  assert.equal(f.view.selectedGroupCounts.has('unmounted'), false);
+});
+
+test('查询收到独立选择快照，原数组后续变化不污染查询输入', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.selectedIds.push('test-id-2');
+  f.pending[0].resolve(new Map([['stale', 1]]));
+  await old;
+  assert.deepEqual(f.pending[0].ids, ['test-id-1']);
+  assert.equal(f.view.selectedGroupCounts.has('stale'), false);
+});
+
+test('选择监听器发起的查询异常被处理，不覆盖后续成功计数', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.selectedIds = ['test-id-2'];
+  f.view.onSelectedIdsChanged();
+  f.pending[1].resolve(new Map([['latest', 1]]));
+  await Promise.resolve();
+  f.pending[0].reject(new Error('test-query-failed'));
+  await old;
+  assert.deepEqual([...f.view.selectedGroupCounts], [['latest', 1]]);
+});
+
+test('主页直接关闭编辑状态也立即清空计数并使旧查询失效', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.isEditing = false;
+  f.view.onIsEditingChanged();
+  assert.equal(f.view.selectedIds.length, 0);
+  assert.equal(f.view.selectedGroupCounts.size, 0);
+  f.view.isEditing = true;
+  f.view.selectedIds = ['test-id-1'];
+  f.pending[0].resolve(new Map([['old-edit', 1]]));
+  await old;
+  assert.equal(f.view.selectedGroupCounts.size, 0);
+});

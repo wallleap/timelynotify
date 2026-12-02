@@ -195,6 +195,8 @@ export struct NotifyView {
   @State @Watch('onSelectedIdsChanged') selectedIds: string[] = [];
   // 每个 group_key 当前选中的缓存消息数，供 group 头部"已选 X / Y"显示真实选中数量
   @State selectedGroupCounts: Map<string, number> = new Map<string, number>();
+  // 选择变化、退出多选及离页后，旧计数查询不能覆盖当前会话。
+  private selectedGroupCountGeneration: number = 0;
   // 导出选中消息：防重复触发
   @State exportingSelected: boolean = false;
   @State expandedGroups: string[] = [];
@@ -415,6 +417,7 @@ export struct NotifyView {
     this.detailInlineListener?.off('change');
     display.off('foldStatusChange', this.foldStatusCallback);
     this.holdingHandViewMounted = false;
+    this.invalidateSelectedGroupCounts();
     this.cancelContextSelection();
     if (this.searchBackTimer >= 0) {
       clearTimeout(this.searchBackTimer);
@@ -3150,11 +3153,13 @@ export struct NotifyView {
 
   // ====== 多选模式控制 ======
   private enterEditMode(): void {
+    this.invalidateSelectedGroupCounts();
     this.isEditing = true;
     this.selectedIds = [];
   }
 
   private exitEditMode(): void {
+    this.invalidateSelectedGroupCounts();
     this.isEditing = false;
     this.selectedIds = [];
   }
@@ -3172,9 +3177,13 @@ export struct NotifyView {
   }
 
   private onPageVisibleChanged(): void {
-    if (!this.indexPageVisible) this.cancelContextSelection();
+    if (!this.indexPageVisible) {
+      this.cancelContextSelection();
+      this.invalidateSelectedGroupCounts();
+    }
     this.updateHoldingHandSubscription();
     if (this.indexPageVisible && this.homeTabIndex === 0) {
+      this.refreshSelectedGroupCounts();
       this.onSyncRevisionChanged();
     }
   }
@@ -3324,8 +3333,9 @@ export struct NotifyView {
   }
 
   private onIsEditingChanged(): void {
-    if (!this.isEditing && this.selectedIds.length > 0) {
-      this.selectedIds = [];
+    if (!this.isEditing) {
+      this.invalidateSelectedGroupCounts();
+      if (this.selectedIds.length > 0) this.selectedIds = [];
     }
   }
 
@@ -3334,19 +3344,35 @@ export struct NotifyView {
     this.refreshSelectedGroupCounts();
   }
 
-  /**
-   * 查询本地缓存，计算每个 group_key 当前被选中的消息数。
-   */
+  /** 退出会话或隐藏页面时同步作废在途查询，即使随后恢复相同选择也不能复用旧结果。 */
+  private invalidateSelectedGroupCounts(): void {
+    this.selectedGroupCountGeneration++;
+    this.selectedGroupCounts = new Map<string, number>();
+  }
+
+  /** 查询使用独立快照；只允许当前可见多选会话的最新结果写回。 */
   private async refreshSelectedGroupCounts(): Promise<void> {
-    if (this.selectedIds.length === 0) {
+    const generation: number = ++this.selectedGroupCountGeneration;
+    const ids: string[] = this.selectedIds.slice();
+    const keys: string[] = this.getVisibleHistoryKeys().slice();
+    if (!this.holdingHandViewMounted || !this.indexPageVisible || this.homeTabIndex !== 0 ||
+      !this.isEditing || ids.length === 0 || keys.length === 0) {
       this.selectedGroupCounts = new Map<string, number>();
       return;
     }
-    const keys: string[] = this.getVisibleHistoryKeys();
-    if (keys.length === 0) {
-      return;
+    try {
+      const counts: Map<string, number> = await MessageCacheStore.getSelectedGroupCounts(keys, ids);
+      // 同时核对实际状态，覆盖 @Watch 尚未执行但选择或来源已经变化的窗口。
+      if (generation !== this.selectedGroupCountGeneration || !this.holdingHandViewMounted ||
+        !this.indexPageVisible || this.homeTabIndex !== 0 || !this.isEditing ||
+        JSON.stringify(ids) !== JSON.stringify(this.selectedIds) ||
+        JSON.stringify(keys) !== JSON.stringify(this.getVisibleHistoryKeys())) return;
+      this.selectedGroupCounts = counts;
+    } catch (err) {
+      // Watch 与生命周期均为 fire-and-forget，意外查询异常必须在这里收口。
+      hilog.warn(DOMAIN, TAG, 'refreshSelectedGroupCounts 失败：%{public}s',
+        err instanceof Error ? err.message : String(err));
     }
-    this.selectedGroupCounts = await MessageCacheStore.getSelectedGroupCounts(keys, this.selectedIds);
   }
 
   private handleMultiSelectClicked(): void {
