@@ -241,7 +241,7 @@ module.json5[FQ4T]: F:声明设备测试entry_test特性模块及phone安装属�
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/test/===
 List.test.ets[TQ5T]: F:注册本地逻辑、推送示例与Markdown消息测试套件 | R:code:entry/src/test/LocalUnit.test.ets,code:entry/src/test/TestPushExample.test.ets,code:entry/src/test/Markdown.test.ets | A:testsuite | S:-
-LocalUnit.test.ets[TM7L]: F:验证通知身份分组、TTL、解密、验证码、自动复制、重试及网络错误分类 | R:code:entry/src/main/ets/components/notify/NotifyViewTypes.ets,code:entry/src/main/ets/services/MessageCryptoService.ets,code:entry/src/main/ets/utils/HttpUtil.ets | A:localUnitTest | S:含系统密码框架用例，不能仅以静态检查认定已执行；验证向量使用固定测试Key
+LocalUnit.test.ets[TM7L]: F:验证通知身份分组TTL解密验证码自动复制重试及资源化网络错误分类 | R:code:entry/src/main/ets/components/notify/NotifyViewTypes.ets,code:entry/src/main/ets/services/MessageCryptoService.ets,code:entry/src/main/ets/utils/HttpUtil.ets,code:scripts/encryption-config.test.cjs | A:localUnitTest | S:资源编码用替身；ignoreMock后clearAll防泄漏；TTL比身份参数；原生加密仍需支持环境，固定测试Key
 TestPushExample.test.ets[TM6T]: F:验证GET/POST测试示例与实际载荷一致、目标切换及shell转义 | R:code:entry/src/main/ets/utils/TestPushExample.ets | A:testPushExampleTest | S:-
 Markdown.test.ets[TM6T]: F:验证Markdown字段类型缩进、正文回退、解密覆盖清理、失败占位及导出往返 | R:code:entry/src/main/ets/model/NotifyMessage.ets,code:entry/src/main/ets/services/NotifyExportService.ets | A:markdownTest | S:只验证消息语义，不证明第三方渲染和原生选区运行正确
 
@@ -255,7 +255,7 @@ release.cer[FI6T]: F:保存发布签名验证所用Huawei根CA证书 | R:code:bu
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/scripts/===
 package-local-docs.cjs[XV6S]: F:将固定清单文档编为章节JSON、本地图片和清单，替换远程图片占位并清理派生资源 | R:code:.gitmodules,code:entry/hvigorfile.ts | A:packageLocalDocs、compileDocument、slugify | S:不联网或改子模块；缺源码或本地图即失败；围栏及行内代码保留；仅清理自有local-docs目录，拒绝越界与符号链接
 package-local-docs.test.cjs[TV6T]: F:回归文档锚点、示例保护、远程占位、本地图片去重、缺失越界、增量稳定及资源清理 | R:code:scripts/package-local-docs.cjs | A:node --test | S:临时复制真实文档检查打包，不验证原生Markdown布局或设备运行表现
-encryption-config.test.cjs[TS7M]: F:回归密钥引用提交恢复、旧配置迁移、重启并发和资产清理失败行为 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/EncryptionKeyStoreService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实ArkTS服务并模拟Preferences内存磁盘及Asset，固定虚构Key；使用已有TypeScript，不代表真机存储及锁定行为已验证
+encryption-config.test.cjs[TS7M]: F:回归AES字节校验及密钥引用提交恢复迁移重启并发和资产清理失败 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/EncryptionKeyStoreService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务，Buffer编码补Previewer空实现；存储Asset为替身，虚构Key，不代表真机故障锁定验证
 device-token-bindings.test.cjs[TI7M]: F:回归Token重绑成功回执、部分失败重启补试、并发轮次及目标变更保护 | R:code:entry/src/main/ets/services/DeviceRegisterService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务，模拟注册HTTP与Preferences内存磁盘；全部凭据虚构，使用已有TypeScript，不验证Push Kit真实投递
 server-device-key.test.cjs[TI7M]: F:回归内置自定义设备Key写盘、失败恢复、并发配置保存及两个注册入口的交付边界 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/services/DeviceRegisterService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器与注册服务并模拟整份Preferences flush及HTTP；凭据虚构，不证明真机存储故障或Push Kit端到端投递
 client-token-migration.test.cjs[TI7M]: F:回归旧全局Client Token迁移的写盘确认、失败保源、重启重试及独立配置优先规则 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器并模拟Preferences整份flush和清理前中断，全部Token虚构；内置缺省映射视为空，非真机存储故障验证

@@ -1,4 +1,7 @@
-import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
+import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect, MockKit, when } from '@ohos/hypium';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { util } from '@kit.ArkTS';
+import { AppContextStore } from '../main/ets/common/AppContextStore';
 import { EncryptionConfigService } from '../main/ets/services/EncryptionConfigService';
 import { EncryptionConfig } from '../main/ets/model/EncryptionConfig';
 import { MessageCryptoService } from '../main/ets/services/MessageCryptoService';
@@ -25,7 +28,8 @@ class RawMessageExtras extends Object {
   image: string = '';
   isarchive: Object | undefined = undefined;
   ttl: Object | undefined = undefined;
-  copy: string = '';
+  // 未传字段应保持缺省，避免遮蔽只提供 Copy 的兼容测试。
+  copy: string | undefined = undefined;
   autocopy: Object | undefined = undefined;
 }
 
@@ -88,12 +92,67 @@ const CRYPTO_VECTORS: CryptoVector[] = [
     'XNc7nm5EyCS3WU8RVz3bcmJF+DLU5cLu4hGZe0YlykWOYY+NY5/DU6czsdEp3togBhprXh5ab+8BCuKjHqd+/WUTwIyzyBtSz75pWbhsMkVRhY1v0yhJiBdpKvEDEeoiPyEgfHDNPaxlkQfhvBxNnjB6Mi/jQ2pA'),
 ];
 
+/** 从测试 Context 解析资源替身；缺 Context 必须显式失败，不回退空串。 */
+function testString(resource: Resource, first?: string, second?: string): string {
+  const context = AppContextStore.getInstance().getContext();
+  if (context === null) {
+    throw new Error('LocalUnit resource Context is not initialized');
+  }
+  if (first === undefined) {
+    return context.resourceManager.getStringSync(resource.id);
+  }
+  if (second === undefined) {
+    return context.resourceManager.getStringSync(resource.id, first);
+  }
+  return context.resourceManager.getStringSync(resource.id, first, second);
+}
+
+/** ResourceStr 比较资源身份及参数，避免将资源对象错误地与中文字符串比较。 */
+function assertResource(actual: ResourceStr, expected: Resource): void {
+  expect(typeof actual).assertEqual('object');
+  const resource: Resource = actual as Resource;
+  expect(resource.id).assertEqual(expected.id);
+  expect(JSON.stringify(resource.params)).assertEqual(JSON.stringify(expected.params));
+}
+
 export default function localUnitTest() {
   describe('localUnitTest', () => {
+    // Previewer 不读取应用字符串，为分类测试提供独立、可预测的资源替身。
+    const resourceMock: MockKit = new MockKit();
+    // clearAll 只清记录，必须先 ignoreMock 恢复方法，避免污染后续套件。
+    let restoreResources: () => void = () => {};
     // Defines a test suite. Two parameters are supported: test suite name and test suite function.
     beforeAll(() => {
-      // Presets an action, which is performed only once before all test cases of the test suite start.
-      // This API supports only one parameter: preset action function.
+      // 本地测试不会运行 EntryAbility，显式注入测试应用 Context 供资源文案解析。
+      const context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      restoreResources = () => {
+        resourceMock.ignoreMock(AppContextStore.getInstance(), 'getContext');
+        resourceMock.ignoreMock(context.resourceManager, 'getStringSync');
+        resourceMock.clearAll();
+      };
+      // 模拟 getter 而不永久改写单例；afterAll 恢复原来的 Context（包括 null）。
+      when(resourceMock.mockFunc(AppContextStore.getInstance(), AppContextStore.getInstance().getContext))()
+        .afterReturn(context);
+      const readString = resourceMock.mockFunc(context.resourceManager, context.resourceManager.getStringSync);
+      when(readString)($r('app.string.http_dns_failed').id).afterReturn('DNS fixture');
+      when(readString)($r('app.string.http_connect_establish_failed').id).afterReturn('Connect fixture');
+      when(readString)($r('app.string.http_timeout').id).afterReturn('Timeout fixture');
+      when(readString)($r('app.string.http_secure_check_failed').id).afterReturn('Secure connection fixture');
+      when(readString)($r('app.string.http_http2_error').id).afterReturn('HTTP/2 fixture');
+      when(readString)($r('app.string.http_connect_failed').id).afterReturn('Connection failed fixture');
+      when(readString)($r('app.string.nfetch_dns_failed').id).afterReturn('Short DNS fixture');
+      when(readString)($r('app.string.nfetch_secure_failed').id).afterReturn('Short secure fixture');
+      when(readString)($r('app.string.nfetch_timeout').id).afterReturn('Short timeout fixture');
+      when(readString)($r('app.string.nfetch_push_not_ready').id).afterReturn('Short push fixture');
+      when(readString)($r('app.string.nfetch_register_failed').id).afterReturn('Short registration fixture');
+      when(readString)($r('app.string.nfetch_token_error').id).afterReturn('Short token fixture');
+      when(readString)($r('app.string.nfetch_key_unregistered').id).afterReturn('Short key fixture');
+      when(readString)($r('app.string.encconf_padding').id, 'GCM', 'NoPadding').afterReturn('GCM requires NoPadding fixture');
+      const codes: number[] = [2300005, 2300006, 2300007, 2300028, 2300058, 2300059, 2300060, 2300016, 2300099];
+      for (let i: number = 0; i < codes.length; i++) {
+        when(readString)($r('app.string.http_error_code_suffix').id, codes[i]).afterReturn(` [${codes[i]}]`);
+      }
+      expect(testString($r('app.string.http_dns_failed')).length > 0).assertTrue();
     });
     beforeEach(() => {
       // Presets an action, which is performed before each unit test case starts.
@@ -106,8 +165,8 @@ export default function localUnitTest() {
       // This API supports only one parameter: clear action function.
     });
     afterAll(() => {
-      // Presets a clear action, which is performed after all test cases of the test suite end.
-      // This API supports only one parameter: clear action function.
+      // 不让本套件的资源替身泄漏到后续推送和 Markdown 套件。
+      restoreResources();
     });
     it('assertContain', 0, () => {
       // Defines a test case. This API supports three parameters: test case name, filter parameter, and test case function.
@@ -119,27 +178,29 @@ export default function localUnitTest() {
     });
     it('preservesNetworkFailureCategoriesAndCodes', 0, () => {
       // 相同安装包的设备错误必须可区分，不能只剩通用连接失败。
-      expect(formatNetworkFailure(2300006)).assertContain('域名解析失败');
-      expect(formatNetworkFailure(2300007)).assertContain('无法建立服务器连接');
-      expect(formatNetworkFailure(2300028)).assertContain('请求超时');
+      expect(formatNetworkFailure(2300006)).assertContain(testString($r('app.string.http_dns_failed')));
+      expect(formatNetworkFailure(2300007)).assertContain(testString($r('app.string.http_connect_establish_failed')));
+      expect(formatNetworkFailure(2300028)).assertContain(testString($r('app.string.http_timeout')));
       const tlsCodes: number[] = [2300058, 2300059, 2300060];
       for (let i: number = 0; i < tlsCodes.length; i++) {
-        expect(formatNetworkFailure(tlsCodes[i])).assertContain('安全连接校验失败');
+        expect(formatNetworkFailure(tlsCodes[i])).assertContain(testString($r('app.string.http_secure_check_failed')));
         expect(formatNetworkFailure(tlsCodes[i])).assertContain(String(tlsCodes[i]));
       }
       expect(formatNetworkFailure(2300016)).assertContain('HTTP/2');
       expect(formatNetworkFailure(2300099)).assertContain('2300099');
-      expect(formatNetworkFailure(0)).assertEqual('无法连接到服务器，请稍后重试');
+      expect(formatNetworkFailure(0)).assertEqual(testString($r('app.string.http_connect_failed')));
     });
     it('preservesNetworkFailureCategoriesInServerStatus', 0, () => {
       // 简短状态与通知页保持同一诊断含义，且原有鉴权状态仍可用。
-      expect(toShortSyncError(formatNetworkFailure(2300006))).assertEqual('域名解析失败');
-      expect(toShortSyncError(formatNetworkFailure(2300060))).assertEqual('安全连接失败');
-      expect(toShortSyncError(formatNetworkFailure(2300028))).assertEqual('连接超时');
-      expect(toShortSyncError('获取推送标识失败，请重试')).assertEqual('推送标识未就绪');
-      expect(toShortSyncError('设备注册失败，请重试')).assertEqual('设备注册失败');
-      expect(toShortSyncError('客户端 Token 无效')).assertEqual('客户端 Token 错误');
-      expect(toShortSyncError('设备未注册')).assertEqual('设备 Key 未注册');
+      expect(toShortSyncError(formatNetworkFailure(2300006))).assertEqual(testString($r('app.string.nfetch_dns_failed')));
+      expect(toShortSyncError(formatNetworkFailure(2300060))).assertEqual(testString($r('app.string.nfetch_secure_failed')));
+      expect(toShortSyncError(formatNetworkFailure(2300028))).assertEqual(testString($r('app.string.nfetch_timeout')));
+      expect(toShortSyncError('获取推送标识失败，请重试')).assertEqual(testString($r('app.string.nfetch_push_not_ready')));
+      expect(toShortSyncError('设备注册失败，请重试')).assertEqual(testString($r('app.string.nfetch_register_failed')));
+      // 显式提供虚构自定义 Token，避免 Previewer 的 Base64 空实现影响默认 Token 分支。
+      expect(toShortSyncError('客户端 Token 无效', 'unit-test-custom-token'))
+        .assertEqual(testString($r('app.string.nfetch_token_error')));
+      expect(toShortSyncError('设备未注册')).assertEqual(testString($r('app.string.nfetch_key_unregistered')));
     });
     it('copiesVisibleNotificationText', 0, () => {
       const message: NotifyMessage = new NotifyMessage();
@@ -379,17 +440,32 @@ export default function localUnitTest() {
       }
     });
     it('validatesModePaddingAndUtf8KeyBytes', 0, () => {
-      const config = new EncryptionConfig();
-      config.enabled = true;
-      config.algorithm = 'AES128';
-      config.mode = 'GCM';
-      config.padding = 'PKCS7';
-      config.key = '1234567890abcdef';
-      expect(EncryptionConfigService.validate(config)).assertEqual('GCM 必须使用 NoPadding');
-      config.padding = 'NoPadding';
-      config.key = '密钥1234567890';
-      expect(EncryptionConfigService.utf8Length(config.key)).assertEqual(16);
-      expect(EncryptionConfigService.validate(config)).assertEqual('');
+      // Previewer 的 TextEncoder 也是空实现；这里只验证校验逻辑消费字节长度的方式。
+      // UTF-8 实际编码的对应回归保留在 scripts/encryption-config.test.cjs。
+      const encodingMock: MockKit = new MockKit();
+      const encoder = util.TextEncoder.create('utf-8');
+      const encode = encodingMock.mockFunc(encoder, encoder.encodeInto);
+      when(encode)('1234567890abcdef').afterReturn(new Uint8Array(16));
+      when(encode)('密钥1234567890').afterReturn(new Uint8Array(16));
+      when(encodingMock.mockFunc(util.TextEncoder, util.TextEncoder.create))('utf-8').afterReturn(encoder);
+      try {
+        const config = new EncryptionConfig();
+        config.enabled = true;
+        config.algorithm = 'AES128';
+        config.mode = 'GCM';
+        config.padding = 'PKCS7';
+        config.key = '1234567890abcdef';
+        expect(EncryptionConfigService.validate(config)).assertEqual(
+          testString($r('app.string.encconf_padding'), 'GCM', 'NoPadding'));
+        config.padding = 'NoPadding';
+        config.key = '密钥1234567890';
+        expect(EncryptionConfigService.utf8Length(config.key)).assertEqual(16);
+        expect(EncryptionConfigService.validate(config)).assertEqual('');
+      } finally {
+        encodingMock.ignoreMock(util.TextEncoder, 'create');
+        encodingMock.ignoreMock(encoder, 'encodeInto');
+        encodingMock.clearAll();
+      }
     });
     it('marksCiphertextMessagesAsEncrypted', 0, () => {
       const encryptedRaw: RawNotifyMessage = new RawNotifyMessage();
@@ -466,11 +542,11 @@ export default function localUnitTest() {
       expect(isExpiringSoon(now + 30 * 60 * 1000, now)).assertTrue();
       expect(isExpiringSoon(now + 60 * 60 * 1000, now)).assertFalse();
       expect(formatExpiryDescription(0, now)).assertEqual('');
-      expect(formatExpiryDescription(now + 30 * 60 * 1000, now)).assertEqual('约 30 分钟后过期');
-      expect(formatExpiryDescription(now + 3 * 60 * 60 * 1000, now)).assertEqual('约 3 小时后过期');
-      expect(formatExpiryDescription(Date.parse('2026-09-25T12:30:00Z'), now))
-        .assertEqual(`${formatNotifyTime(Date.parse('2026-09-25T12:30:00Z'))} 过期`);
-      expect(formatExpiryDescription(now, now)).assertEqual('已过期');
+      assertResource(formatExpiryDescription(now + 30 * 60 * 1000, now), $r('app.string.ntf_expires_in_minutes', 30));
+      assertResource(formatExpiryDescription(now + 3 * 60 * 60 * 1000, now), $r('app.string.ntf_expires_in_hours', 3));
+      const later: number = Date.parse('2026-09-25T12:30:00Z');
+      assertResource(formatExpiryDescription(later, now), $r('app.string.ntf_expires_at', formatNotifyTime(later)));
+      assertResource(formatExpiryDescription(now, now), $r('app.string.ntf_expired'));
     });
     it('appliesAllDecryptedDisplayFields', 0, () => {
       const message = new NotifyMessage();
@@ -604,6 +680,9 @@ export default function localUnitTest() {
       recPascal['Copy'] = 'abc';
       const mPascal: NotifyMessage = NotifyMessage.fromRaw(rawCopyPascal as Object as Record<string, Object>);
       expect(mPascal.copy).assertEqual('abc');
+      // 同时传入两种大小写时，显式的小写空串仍优先，不偷偷回退到 Copy。
+      recPascal['copy'] = '';
+      expect(NotifyMessage.fromRaw(rawCopyPascal as Object as Record<string, Object>).copy).assertEqual('');
     });
     it('parsesCopyAutoCopyFromTopLevelPassthrough', 0, () => {
       const raw: RawNotifyMessage = new RawNotifyMessage();

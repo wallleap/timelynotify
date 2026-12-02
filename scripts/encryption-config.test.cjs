@@ -90,6 +90,23 @@ function fixture(existing) {
   return { state, next, service: service(), restart };
 }
 
+test('真实服务按 UTF-8 字节校验模式、Padding 和中文密钥，不依赖 Previewer 空编码实现', () => {
+  // Buffer 使用宿主真实 UTF-8 编码；不模拟 utf8Length 或 validate，覆盖 Previewer 中替身的边界。
+  const { service } = fixture();
+  const config = new EncryptionConfig();
+  Object.assign(config, { enabled: true, algorithm: 'AES128', mode: 'GCM', padding: 'PKCS7', key: '1234567890abcdef' });
+  assert.equal(service.utf8Length(config.key), 16);
+  assert.equal(service.validate(config), 'app.string.encconf_padding');
+  config.padding = 'NoPadding';
+  config.key = '密钥1234567890';
+  assert.equal(config.key.length, 12);
+  assert.equal(service.utf8Length(config.key), 16);
+  assert.equal(service.validate(config), '');
+  config.key = '密钥123456789';
+  assert.equal(service.utf8Length(config.key), 15);
+  assert.equal(service.validate(config), 'app.string.encconf_key_bytes');
+});
+
 test('新 Key 独立保存；提交元数据之前旧配置及旧 Key 均完整', async () => {
   const f = fixture();
   let observed = false;
