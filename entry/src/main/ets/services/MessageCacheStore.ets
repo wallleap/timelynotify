@@ -870,7 +870,7 @@ export class MessageCacheStore {
   }
 
   // 按 Bark extras.id 删除本地消息（服务端 delete=1 删除流水的 extraIds 墓碑）。
-  // 先查出命中的本地消息 id 再删，返回实际删除的消息 id 列表，供调用方刷新内存列表与徽标。
+  // 仅删除成功后返回命中 ID；失败必须上抛，防止同步层将未完成的墓碑游标确认落盘。
   static async deleteByExtraIds(deviceKey: string, extraIds: number[]): Promise<number[]> {
     const removed: number[] = [];
     if (!extraIds || extraIds.length === 0) {
@@ -878,7 +878,7 @@ export class MessageCacheStore {
     }
     const db = await MessageCacheStore.getStore();
     if (!db) {
-      return removed;
+      throw new Error('无法应用通知删除流水');
     }
     try {
       const placeholders: string[] = [];
@@ -890,18 +890,23 @@ export class MessageCacheStore {
       const where: string = `device_key=? AND extra_id IN (${placeholders.join(',')})`;
       const rs: relationalStore.ResultSet =
         await db.querySql(`SELECT id FROM ${TABLE_MSG} WHERE ${where}`, args);
-      if (rs.goToFirstRow()) {
-        const idIdx: number = rs.getColumnIndex('id');
-        do {
-          removed.push(rs.getLong(idIdx));
-        } while (rs.goToNextRow());
+      try {
+        if (rs.goToFirstRow()) {
+          const idIdx: number = rs.getColumnIndex('id');
+          do {
+            removed.push(rs.getLong(idIdx));
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        // 读取失败也释放结果集，失败页保留旧游标，后续重试仍可重新查询。
+        rs.close();
       }
-      rs.close();
       if (removed.length > 0) {
         await db.executeSql(`DELETE FROM ${TABLE_MSG} WHERE ${where}`, args);
       }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'deleteByExtraIds 失败：%{public}s', formatError(err));
+      throw err instanceof Error ? err : new Error(formatError(err));
     }
     return removed;
   }
