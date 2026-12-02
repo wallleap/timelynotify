@@ -141,6 +141,8 @@ export class NotifyExportService {
         return result;
       }
       const text: string = NotifyExportService.serializeMessages(messages, '');
+      // 与选中导出一致，按 UTF-8 字节数判断完整写入，不能用 JS 字符串长度。
+      const expectedBytes: number = util.TextEncoder.create('utf-8').encodeInto(text).length;
 
       // 系统保存对话框：预设文件名 + txt 过滤；Picker 保存无需申请权限
       const saveOptions = new picker.DocumentSaveOptions();
@@ -153,18 +155,14 @@ export class NotifyExportService {
         return result;
       }
 
-      // Picker 返回的 URI 需以 READ_WRITE 模式打开后写入。
-      // openSync/writeSync/closeSync 均可能抛异常，统一走外层 try/catch；
-      // closeSync 在 finally 中再包一层 try，避免关闭失败掩盖原始错误
-      const file = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE);
+      // 覆盖用户选定的文件时截断旧尾部；文件操作失败统一交给外层返回失败结果。
+      const file = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(file.fd, text);
+        const written: number = fileIo.writeSync(file.fd, text);
+        if (written !== expectedBytes) throw new Error(tr($r('app.string.nexport_failed')));
       } finally {
-        try {
-          fileIo.closeSync(file);
-        } catch (_ignore) {
-          // 忽略关闭失败（fd 已无效或已关闭）
-        }
+        // 写入异常也关闭；关闭失败不能被吞掉后继续报告导出成功。
+        fileIo.closeSync(file);
       }
 
       result.ok = true;

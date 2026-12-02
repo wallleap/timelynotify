@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-02T10:08:52Z",
+  "updated_at": "2026-12-02T10:43:59Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -87,9 +87,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "18101c3424888d2d560d6ffadfa46def1da802819bb9951eb56d4c0c4a9632cf",
-      "size": 70269,
-      "normalized_sha256": "18101c3424888d2d560d6ffadfa46def1da802819bb9951eb56d4c0c4a9632cf"
+      "sha256": "e1001dc4d617df3bf73fe440a439174706123a312fc15e0062fddd8839bc2dcc",
+      "size": 71022,
+      "normalized_sha256": "e1001dc4d617df3bf73fe440a439174706123a312fc15e0062fddd8839bc2dcc"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "a96b86c4f1c722381ccbd9c8836a81812ba087e4b82304e05a04f253ce542767",
-      "size": 64300,
-      "normalized_sha256": "a96b86c4f1c722381ccbd9c8836a81812ba087e4b82304e05a04f253ce542767"
+      "sha256": "913656c6bfdc4e76226b2182308fe91129ebe7eda970b591ebbbfde2bb38fd83",
+      "size": 64769,
+      "normalized_sha256": "913656c6bfdc4e76226b2182308fe91129ebe7eda970b591ebbbfde2bb38fd83"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -639,9 +639,9 @@
     },
     "entry/src/main/ets/services/NotifyExportService.ets": {
       "role": "index",
-      "sha256": "a669839d38bcf73185d4821f7c45dbdf26dba1cf0d77261f8ad724840b519382",
-      "size": 9899,
-      "normalized_sha256": "a669839d38bcf73185d4821f7c45dbdf26dba1cf0d77261f8ad724840b519382"
+      "sha256": "18faba3ecc4121680d8bb588bb6d31db1a41bdd044063225c5d7f342ee3ef783",
+      "size": 10080,
+      "normalized_sha256": "18faba3ecc4121680d8bb588bb6d31db1a41bdd044063225c5d7f342ee3ef783"
     },
     "entry/src/main/ets/services/NotifyMessageService.ets": {
       "role": "index",
@@ -1535,6 +1535,12 @@
       "role": "observe",
       "sha256": "6fbb2fa122c5b14b1e8aa818657a3a31a7f22144aac22e21e57288defa6b66ea",
       "size": 17416
+    },
+    "scripts/all-export.test.cjs": {
+      "role": "index",
+      "sha256": "b5804518cc8cdfc186e169b59a2f40bb5c59e343a834574ba9d04e2d2a770d80",
+      "size": 7257,
+      "normalized_sha256": "b5804518cc8cdfc186e169b59a2f40bb5c59e343a834574ba9d04e2d2a770d80"
     },
     "scripts/client-token-migration.test.cjs": {
       "role": "index",
