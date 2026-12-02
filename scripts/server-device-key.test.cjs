@@ -180,14 +180,25 @@ test('排队中的普通配置保存使用已提交的新 Key，不写回旧快�
   assert.equal(JSON.parse(f.state.disk.get('server_list_json')).find(s => s.id === 'a').name, 'renamed');
 });
 
-test('写盘期间目标删除，迟到结果不能交付成功或恢复已删服务', async () => {
+test('Key 先提交，后发删除排队执行；删除后不再交付 Key 或恢复服务', async () => {
   const f = await fixture();
   let deletion;
   f.state.onPut = async key => {
     if (key === 'server_list_json' && !deletion) deletion = f.manager.deleteServer(null, 'a');
   };
-  assert.equal(await f.manager.updateServerDeviceKey(null, 'a', 'new-a'), false);
-  await deletion;
+  assert.equal(await f.manager.updateServerDeviceKey(null, 'a', 'new-a'), true);
+  assert.equal(await deletion, true);
+  assert.equal(keyOnDisk(f.state, 'a'), undefined);
+  assert.equal(f.state.encrypted.length, 1);
+  assert.equal(await f.manager.updateServerDeviceKey(null, 'a', 'late-key'), false);
+  assert.equal(keyOnDisk(f.state, 'a'), undefined);
+  assert.equal(f.state.encrypted.length, 1);
+});
+
+test('注册 HTTP 响应回来前删除已提交，迟到注册不得保存 Key 或更新关联', async () => {
+  const f = await fixture();
+  f.state.onPost = async () => { assert.equal(await f.manager.deleteServer(null, 'a'), true); };
+  assert.equal(await f.registration.syncKeyForServer(f.context, 'a', 'https://a.invalid', 'old-a', true), null);
   assert.equal(keyOnDisk(f.state, 'a'), undefined);
   assert.equal(f.state.encrypted.length, 0);
 });

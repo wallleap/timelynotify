@@ -768,7 +768,7 @@ export class ServerManager {
       previousValues.push(previousId);
       candidateValues.push(entry.id);
     }
-    // 独立切换/删除尚未纳入提交队列，等待写盘时它们可能改变目标；不可用旧快照覆盖新状态。
+    // 独立切换尚未纳入提交队列，等待写盘时它可能改变目标；不可用旧快照覆盖新状态。
     const snapshotCurrent = (): boolean => {
       if (this.currentId !== previousId || this.servers.length !== previousServers.length ||
         this.customServersJson() !== previousCustoms || entry.clientToken !== previousToken) return false;
@@ -809,31 +809,86 @@ export class ServerManager {
     return entry;
   }
 
-  // 删除服务器（含内置）。不能删到 0 个，至少保留一个。context 可传 null
+  /** 删除确认写盘后才发布成功，调用方只能在 true 后清理解密配置。 */
   async deleteServer(context: common.Context | null, id: string): Promise<boolean> {
-    const ctx: common.Context | null = resolveContext(context);
+    await this.ensureLoaded();
+    try {
+      return await this.serializePersistence(() => this.commitServerDeletion(resolveContext(context), id));
+    } catch (_err) {
+      hilog.warn(DOMAIN, TAG, '删除服务器保存失败');
+      return false;
+    }
+  }
+
+  /** 与添加、Key、Token 和名称共享队列；目标和至少一项约束均在真正执行时重新判断。 */
+  private async commitServerDeletion(ctx: common.Context | null, id: string): Promise<boolean> {
+    if (!await this.restorePendingPartitionWrites(ctx)) return false;
     const target: ServerEntry | null = this.findById(id);
-    if (!target) {
-      return false;
-    }
+    if (!target) return false;
     if (this.servers.length <= 1) {
-      hilog.warn(DOMAIN, TAG, '至少保留一个服务器，拒绝删除 id=%{public}s', id);
+      hilog.warn(DOMAIN, TAG, '至少保留一个服务器，拒绝删除');
       return false;
     }
-    const idx: number = this.servers.indexOf(target);
-    if (idx < 0) {
-      return false;
-    }
-    this.servers.splice(idx, 1);
-    // 内置服务器：记录到删除列表，重启后不会重新出现
+    const previousServers: ServerEntry[] = this.servers.slice();
+    const remaining: ServerEntry[] = previousServers.filter((entry: ServerEntry) => entry.id !== id);
+    const previousId: string = this.currentId;
+    const nextId: string = previousId === id ? remaining[0].id : previousId;
+    const previousCustoms: string = this.customServersJson();
+    const previousKeys: string = this.builtinDeviceKeysJson();
+    const previousTokens: string = this.builtinClientTokensJson();
+    const previousDeleted: string = JSON.stringify(this.deletedBuiltInIds);
+    const nextDeleted: string[] = target.isBuiltIn ? [...this.deletedBuiltInIds, id] : [...this.deletedBuiltInIds];
+    const storageKeys: string[] = [];
+    const previousValues: string[] = [];
+    const candidateValues: string[] = [];
     if (target.isBuiltIn) {
-      this.deletedBuiltInIds.push(id);
+      // 先确认隐藏标记，再清除旧映射；不改内置名称覆盖和历史通知命名空间。
+      storageKeys.push(ServerManager.KEY_DELETED_BUILTIN, ServerManager.KEY_BUILTIN_DEVICE_KEYS,
+        ServerManager.KEY_BUILTIN_CLIENT_TOKENS);
+      previousValues.push(previousDeleted, previousKeys, previousTokens);
+      candidateValues.push(JSON.stringify(nextDeleted), this.builtinDeviceKeysJson('', '', remaining),
+        this.builtinClientTokensJson('', undefined, remaining));
+    } else {
+      storageKeys.push(PreferencesUtil.KEY_SERVER_LIST_JSON);
+      previousValues.push(previousCustoms);
+      candidateValues.push(this.customServersJson('', undefined, undefined, undefined, remaining));
     }
-    if (this.currentId === id) {
-      this.currentId = this.servers[0].id;
-      hilog.info(DOMAIN, TAG, '删除的是当前服务器，已回退到：%{public}s', this.currentId);
+    if (nextId !== previousId) {
+      storageKeys.push(PreferencesUtil.KEY_SERVER_CURRENT_ID);
+      previousValues.push(previousId);
+      candidateValues.push(nextId);
     }
-    await this.persist(ctx);
+    // 独立切换仍可能在写盘期间改变 currentId；有变化则撤销本次候选，不覆盖新选择。
+    const snapshotCurrent = (): boolean => {
+      if (this.currentId !== previousId || this.servers.length !== previousServers.length ||
+        this.customServersJson() !== previousCustoms || this.builtinDeviceKeysJson() !== previousKeys ||
+        this.builtinClientTokensJson() !== previousTokens || JSON.stringify(this.deletedBuiltInIds) !== previousDeleted) {
+        return false;
+      }
+      for (let i: number = 0; i < previousServers.length; i++) {
+        if (this.servers[i] !== previousServers[i]) return false;
+      }
+      return true;
+    };
+    let attempted: number = 0;
+    try {
+      for (let i: number = 0; i < storageKeys.length; i++) {
+        attempted = i + 1;
+        if (!await PreferencesUtil.putString(ctx, storageKeys[i], candidateValues[i]) || !snapshotCurrent()) {
+          throw new Error('Server deletion not committed');
+        }
+      }
+    } catch (_err) {
+      // flush 失败或抛错都可能留下候选缓存；恢复失败时保留待办，后续保存先补试恢复。
+      for (let i: number = 0; i < attempted; i++) {
+        this.pendingPartitionRestores.set(storageKeys[i], previousValues[i]);
+      }
+      await this.restorePendingPartitionWrites(ctx);
+      return false;
+    }
+    this.servers = remaining;
+    this.deletedBuiltInIds = nextDeleted;
+    this.currentId = nextId;
     this.emitChange();
     return true;
   }
@@ -947,10 +1002,11 @@ export class ServerManager {
   }
 
   /** 内置 Key 仍保存在原有映射中，空候选 Key 从映射移除。 */
-  private builtinDeviceKeysJson(serverId: string = '', deviceKey: string = ''): string {
+  private builtinDeviceKeysJson(serverId: string = '', deviceKey: string = '',
+    servers: ServerEntry[] = this.servers): string {
     const builtinKeys: Record<string, string> = {};
-    for (let i = 0; i < this.servers.length; i++) {
-      const s: ServerEntry = this.servers[i];
+    for (let i = 0; i < servers.length; i++) {
+      const s: ServerEntry = servers[i];
       const key: string = s.id === serverId ? deviceKey : s.deviceKey;
       if (s.isBuiltIn && key.length > 0) {
         builtinKeys[s.id] = key;
@@ -976,10 +1032,11 @@ export class ServerManager {
   }
 
   /** 内置 Token 仍使用原映射；迁移候选不提前修改运行时条目。 */
-  private builtinClientTokensJson(serverId: string = '', clientToken?: string): string {
+  private builtinClientTokensJson(serverId: string = '', clientToken?: string,
+    servers: ServerEntry[] = this.servers): string {
     const builtinTokens: Record<string, string> = {};
-    for (let i = 0; i < this.servers.length; i++) {
-      const s: ServerEntry = this.servers[i];
+    for (let i = 0; i < servers.length; i++) {
+      const s: ServerEntry = servers[i];
       const token: string = s.id === serverId && clientToken !== undefined ? clientToken : s.clientToken;
       if (s.isBuiltIn && token.length > 0) {
         builtinTokens[s.id] = token;

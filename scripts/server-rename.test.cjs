@@ -177,14 +177,16 @@ test('并发重命名与 Key、Token 更新均保留，原有整份保存不会�
   assert.equal(nameOnDisk(f, 'b'), '服务乙');
 });
 
-test('提交期间目标删除，迟到重命名不能恢复已删除条目', async () => {
+test('重命名先提交，后发删除排队执行；删除后再次重命名不能恢复条目', async () => {
   const f = await fixture();
   let deletion;
   f.state.onPut = async key => {
     if (key === f.partition && !deletion) deletion = f.manager.deleteServer(null, 'a');
   };
-  assert.equal(await f.manager.renameServer(null, 'a', '新名称'), false);
-  await deletion;
+  assert.equal(await f.manager.renameServer(null, 'a', '新名称'), true);
+  assert.equal(await deletion, true);
+  assert.equal(nameOnDisk(f), undefined);
+  assert.equal(await f.manager.renameServer(null, 'a', '迟到名称'), false);
   assert.equal(nameOnDisk(f), undefined);
 });
 

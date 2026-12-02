@@ -49,13 +49,26 @@ hdc -t "$HDC_TARGET" shell aa test -b cn.oicode.timelynotify -m entry_test \
 
 添加服务器时，新列表及当前选中 ID 全部保存确认后，才更新运行时列表、发布变更和启动注册。添加已有地址时，非空 Token 与选中项同样先保存；留空不清除旧 Token，不改变已有名称和设备 Key。失败返回空结果，不显示成功、不启动注册；添加弹窗保留输入并释放忙状态，可重试，重复点击不会并发提交。
 
-添加与 Key、Token、重命名共用保存队列，候选基于队列执行时的最新状态；失败时恢复已尝试的原分区，恢复未完成则沿用待恢复门禁，后续保存先补试恢复。独立切换或删除在等待期间改变目标时，旧添加候选不覆盖新运行时状态。该保护为进程内补偿，不是跨多个 Preferences 写入的崩溃原子事务；恢复也失败时若进程中断或其它写入刷盘，磁盘仍可能保留部分候选。不改存储格式、迁移历史数据或保证其它服务的 Preferences 写入互斥；独立切换及删除的保存失败问题另行处理。
+添加与删除、Key、Token、重命名共用保存队列，候选基于队列执行时的最新状态；失败时恢复已尝试的原分区，恢复未完成则沿用待恢复门禁，后续保存先补试恢复。独立切换在等待期间改变目标时，旧添加候选不覆盖新运行时状态。该保护为进程内补偿，不是跨多个 Preferences 写入的崩溃原子事务；恢复也失败时若进程中断或其它写入刷盘，磁盘仍可能保留部分候选。不改存储格式、迁移历史数据或保证其它服务的 Preferences 写入互斥；独立切换的保存失败问题另行处理。
 
 `scripts/server-add.test.cjs` 转译真实管理器并提取实际弹窗确认方法，用整份缓存 flush 的内存／磁盘替身注入 put、flush、异常及恢复失败，覆盖重试、已有地址 Token、并发去重、与 Key／名称更新排队及切换期间的旧结果隔离。地址和凭据均为虚构，不访问真实服务器或应用库，不替代真机存储故障和弹窗交互验证：
 
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/server-add.test.cjs
+```
+
+## 删除服务器的保存边界
+
+删除在保存队列执行时重新核对目标及“至少保留一个”约束。自定义服务先保存候选列表；内置服务先保存删除标记，再保存移除目标后的 Key／Token 映射；删除当前服务时还需确认回退的选中 ID。全部保存确认后才移除运行时条目、发布变更并返回 `true`，不启动额外注册。内置名称覆盖和本地历史命名空间保持原样，不删除本地通知库。
+
+任一步 put／flush 失败或抛错，删除返回 `false`，保留原运行时条目并恢复已尝试的分区；恢复未完成时后续保存先补试恢复。服务页和通知页沿用现有布尔判断，失败时不继续清理解密配置，成功后才进入原清理流程。该保护同样只作进程内补偿，不保证多分区崩溃原子性；解密配置清理本身的失败反馈不在本次修改范围。
+
+`scripts/server-delete.test.cjs` 覆盖各分区写入失败、异常、恢复、重启、并发删除及与添加／Key／名称更新排队，并提取两个页面的实际回调验证失败不清密钥、重试成功才清理。原有 Key 和重命名竞态回归按新顺序检查“先提交，再执行后发删除”，同时保留删除后拒绝迟到更新的断言；注册 HTTP 响应迟到时也不能恢复已删服务。测试使用整份缓存 flush 的存储替身和虚构凭据，不访问真实数据或验证真机存储故障。
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/server-delete.test.cjs scripts/server-device-key.test.cjs scripts/server-rename.test.cjs
 ```
 
 ## 防止测试自身误判的回归
