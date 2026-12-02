@@ -5,7 +5,7 @@
 .gitignore[FC5T]: F:排除依赖、构建输出、本地缓存环境与签名材料目录 | R:- | A:- | S:AOCI 主机集成配置仅供本机使用，不纳入版本控制
 AGENTS.md[SG8L]: F:规定 ArkTS 架构、Markdown受控依赖、修改授权、验证、Git 与 AOCI 认知治理规范 | R:- | A:- | S:源码改动须先提供文档并确认；Git提交推送及依赖配置修改需明确授权
 LICENSE[SG4T]: F:声明 MIT 授权、版权保留义务与免责条件 | R:- | A:- | S:-
-README.md[SG7L]: F:说明同步诊断、语言保存与占位兼容、选中计数隔离、防窥离线文档及配置发布校验 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:- | S:迁移删远程不清本地；只消费extraIds；墓碑或元数据读取失败不确认游标；防窥需ACL；回退须读keyRef；Key、Token、名称写盘才更新
+README.md[SG7L]: F:说明同步诊断、语言保存占位、选中计数、验证码边界、防窥离线文档及配置发布校验 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:- | S:迁移删远程不清本地；只消费extraIds；墓碑或元数据读取失败不确认游标；防窥需ACL；回退须读keyRef；Key、Token、名称写盘才更新
 SERVER_API.md[SN8L]: F:定义推送与Markdown双平台处理、设备注册、消息删除流水及服务运维接口 | R:code:entry/src/main/ets/services/NotifyMessageService.ets | A:HTTP API、鉴权与加密载荷约定 | S:文档通用删除协议消费 ids/purges/reset；本客户端迁移链路另有只消费 extraIds 的约束
 build-profile.json5[FV8T]: F:配置 Harmony 产品、SDK 兼容范围、签名与 entry 模块 | R:code:entry/build-profile.json5,code:AppScope/app.json5 | A:default/release 产品 | S:target26兼容API23；CI剥离本地调试签名后整体重签，不复用本机加密材料
 code-linter.json5[FQ5T]: F:定义 ArkTS lint 范围、性能规则与密码算法安全规则 | R:- | A:files、ignore、ruleSet | S:-
@@ -89,7 +89,7 @@ NotifyRefreshHeader.ets[CU3T]: F:根据顶部遮挡距离显示通知下拉刷�
 NotifySelectionUtils.ets[CU6T]: F:不可变维护通知单条组选状态及删除后的可展开组集合 | R:code:entry/src/main/ets/utils/NotifyIdentity.ets | A:setSelectedMessage、setGroupMessagesSelection、retainExpandableGroups | S:组选仅作用已加载通知；收起判断优先数据库总数，避免丢失历史加载入口
 NotifySwipeDelete.ets[CU3T]: F:提供通知行左滑删除按钮 | R:- | A:NotifySwipeDelete、onDelete | S:-
 NotifyTitleBar.ets[CU5S]: F:渲染本地化通知标题操作，按握姿交换两侧并适配沉浸降级布局 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:NotifyTitleBar、holdingLeft | S:Hds仅绘标题预留原生菜单位，降级自行绘按钮；文字固定LTR
-NotifyViewTypes.ets[CU6M]: F:解析通知富文本构造分组分段，格式化复制文本及本地化过期说明 | R:code:entry/src/main/ets/utils/NotifyIdentity.ets | A:parseNotifyTextSegments、buildNotifySections、formatExpiryDescription、hasExpiryDescription | S:组Key含总数和已加载数；验证码4–10位须含数字，后置词可隔空白左括号，不截长标识，URL邮箱优先；组标题过期说明返回ResourceStr
+NotifyViewTypes.ets[CU6M]: F:解析通知富文本构造分组分段，格式化复制文本及本地化过期说明 | R:code:entry/src/main/ets/utils/NotifyIdentity.ets | A:parseNotifyTextSegments、buildNotifySections、formatExpiryDescription、hasExpiryDescription | S:组Key含总数及已加载数；验证码4–10位须含数字；支持验证密码右括号前置，后置可隔左括号，不截长标识；URL邮箱优先含前置词；过期说明返回ResourceStr
 ServerSwitchDialog.ets[CU6M]: F:以本地化单栏弹窗切换全部通知或单服务器范围并同步变更回显 | R:code:entry/src/main/ets/services/ServerManager.ets | A:ServerSwitchDialog | S:仅控制视图范围，选单服务关闭聚合并异步切换；Hds强制Stack避免宽屏Split，管理操作仍在服务页
 NotifyContextMenu.ets[CU6M]: F:在中上部固定通知预览，以位移缩放动画呈现多语言单条或分组操作菜单 | R:code:entry/src/main/ets/views/NotifyView.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets,code:entry/src/main/ets/services/AntiPeepService.ets | A:NotifyContextMenu、NotifyContextAction、NotifyContextTarget | S:高优先长按阻短按；窗口坐标测量后动画，退场后交付；防窥离页换源废弃回调；搜索仅清焦点；预览顶边固定正文内滚
 
@@ -267,6 +267,7 @@ registration-errors.test.cjs[TI7M]: F:回归注册具体诊断、五项目标隔
 placeholder-language.test.cjs[TL7S]: F:回归加密失败占位中英往返识别、原因保留、冷启动回退及缓存查询语言匹配 | R:code:entry/src/main/ets/model/NotifyMessage.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实模型及缓存查询，读取仓库语言资源；RDB为替身，仅检查生成筛选及返回处理，不证明真实SQL或设备切换表现
 language-save.test.cjs[TL7S]: F:回归语言写盘确认、失败恢复与补试、跟随系统、系统拒绝及并发切换保护 | R:code:entry/src/main/ets/services/LanguageService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务并模拟Preferences内存磁盘及i18n；失败可在flush前后，不改宿主语言，不证明设备资源刷新或真实存储故障
 selection-counts.test.cjs[TU7S]: F:回归分组选中计数的乱序隔离、选择来源快照、退出离页及卸载失效和异常处理 | R:code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:提取真实计数、监听和生命周期方法，以可控延迟查询替身验证；不加载ArkUI，不证明原生Watch调度、Checkbox或数据库性能
+verification-code.test.cjs[TU6T]: F:回归验证密码括号句式、既有验证码前后置规则、误识别排除及链接优先 | R:code:entry/src/main/ets/components/notify/NotifyViewTypes.ets | A:node --test、TYPESCRIPT_PATH | S:执行真实解析器并校验原文无损重组；验证码虚构，身份依赖为空替身，不验证设备富文本点击
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作、错误提示、捐赠协议及语言设置的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:格式化占位须与默认资源及调用参数对应；应用语言服务选择en-US映射本资源目录
