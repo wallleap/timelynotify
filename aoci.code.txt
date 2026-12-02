@@ -5,7 +5,7 @@
 .gitignore[FC5T]: F:排除依赖、构建输出、本地缓存环境与签名材料目录 | R:- | A:- | S:AOCI 主机集成配置仅供本机使用，不纳入版本控制
 AGENTS.md[SG8L]: F:规定 ArkTS 架构、Markdown受控依赖、修改授权、验证、Git 与 AOCI 认知治理规范 | R:- | A:- | S:源码改动须先提供文档并确认；Git提交推送及依赖配置修改需明确授权
 LICENSE[SG4T]: F:声明 MIT 授权、版权保留义务与免责条件 | R:- | A:- | S:-
-README.md[SG7M]: F:说明同步游标失败保护、注册诊断隔离、防窥离线文档、Key与Token保存迁移及发布校验 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:- | S:迁移删远程不清本地；只消费extraIds；墓碑或元数据读取失败不确认游标；防窥需ACL；回退须读keyRef；Key、Token、名称写盘才更新
+README.md[SG7M]: F:说明同步游标及注册诊断、跨语言加密占位兼容、防窥离线文档、配置保存迁移及发布校验 | R:code:SERVER_API.md,code:bin/release,code:scripts/package-local-docs.cjs,code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:- | S:迁移删远程不清本地；只消费extraIds；墓碑或元数据读取失败不确认游标；防窥需ACL；回退须读keyRef；Key、Token、名称写盘才更新
 SERVER_API.md[SN8L]: F:定义推送与Markdown双平台处理、设备注册、消息删除流水及服务运维接口 | R:code:entry/src/main/ets/services/NotifyMessageService.ets | A:HTTP API、鉴权与加密载荷约定 | S:文档通用删除协议消费 ids/purges/reset；本客户端迁移链路另有只消费 extraIds 的约束
 build-profile.json5[FV8T]: F:配置 Harmony 产品、SDK 兼容范围、签名与 entry 模块 | R:code:entry/build-profile.json5,code:AppScope/app.json5 | A:default/release 产品 | S:target26兼容API23；CI剥离本地调试签名后整体重签，不复用本机加密材料
 code-linter.json5[FQ5T]: F:定义 ArkTS lint 范围、性能规则与密码算法安全规则 | R:- | A:files、ignore、ruleSet | S:-
@@ -115,7 +115,7 @@ BuildInfo.ets[FO5T]: F:保存构建来源、Run标识、提交及时间的可编
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/model/===
 EncryptionConfig.ets[DS6T]: F:描述单服务器加密算法模式密钥及设备关联并归一化旧数据 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets | A:EncryptionConfig.fromRaw | S:GCM固定NoPadding，其余模式PKCS7；Key不进入ServerEntry
-NotifyMessage.ets[DM8M]: F:容错解析通知Markdown，维护加密归档TTL状态并本地化解密占位 | R:code:entry/src/main/ets/services/NotifyMessageService.ets | A:fromRaw、applyDecrypted、hasMarkdown、needsDecryptedNotification、rematerializePlaceholderText | S:Markdown须非空字符串保留缩进，body独立无正文才回退；解密失败不可渲染；migrationReady不持久化；失败识别合并历史中文和当前语言，读缓存仅重物化占位；TTL从消息时间算
+NotifyMessage.ets[DM8L]: F:容错解析通知Markdown，维护加密归档TTL状态并跨语言识别和重物化失败占位 | R:code:entry/src/main/ets/services/NotifyMessageService.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:fromRaw、applyDecrypted、hasMarkdown、needsDecryptedNotification、rematerializePlaceholderText | S:Markdown须非空字符串保留缩进，无正文才回退，失败不渲染；migrationReady不持久化；模型及SQL共用中英历史和当前资源占位，改译须保留旧匹配值；缓存读取按原因重物化；TTL从消息时间算
 ServerEntry.ets[DD7T]: F:描述服务器配置、设备鉴权、数据库实例与本地历史命名空间 | R:code:entry/src/main/ets/services/ServerManager.ets | A:ServerEntry | S:数字消息ID跨实例不唯一；historyKeys保留旧实例和旧Key历史
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/pages/===
@@ -264,6 +264,7 @@ server-rename.test.cjs[TC7M]: F:回归内置自定义重命名写盘、失败恢
 deletion-cursor.test.cjs[TM7M]: F:回归墓碑本地删除失败的游标保护、普通及空消息分页重放、幂等处理与同步退避播种边界 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/services/NotifySyncService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实缓存删除与同步服务，RDB、HTTP和游标持久化为替身；不访问真实库，不代表真机SQLite故障已验证
 sync-meta.test.cjs[TM7M]: F:回归同步元数据完整读取、缺记录零基线、启动与实例切换读取失败保护及恢复重试 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/services/NotifySyncService.ets | A:node --test、TYPESCRIPT_PATH | S:执行真实getMeta、saveMeta和同步服务，RDB与HTTP为隔离替身；虚构来源，不访问真实数据库或证明真机故障处理
 registration-errors.test.cjs[TI7M]: F:回归注册具体诊断、五项目标隔离、并发重试清理与同步退避错误交付 | R:code:entry/src/main/ets/services/DeviceRegisterService.ets,code:entry/src/main/ets/services/NotifySyncService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实注册及同步服务，HTTP和Preferences为替身；凭据虚构，未验证真实Push Kit及设备存储故障
+placeholder-language.test.cjs[TL7S]: F:回归加密失败占位中英往返识别、原因保留、冷启动回退及缓存查询语言匹配 | R:code:entry/src/main/ets/model/NotifyMessage.ets,code:entry/src/main/ets/services/MessageCacheStore.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实模型及缓存查询，读取仓库语言资源；RDB为替身，仅检查生成筛选及返回处理，不证明真实SQL或设备切换表现
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作、错误提示、捐赠协议及语言设置的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:格式化占位须与默认资源及调用参数对应；应用语言服务选择en-US映射本资源目录

@@ -7,6 +7,10 @@ export class NotifyMessage extends Object {
   static readonly ENCRYPTION_TITLE: string = '加密通知';
   static readonly MISSING_KEY_BODY: string = '此服务器尚未配置加密密钥';
   static readonly DECRYPTION_FAILED_BODY: string = '解密失败，请检查算法、模式、Padding 和 Key';
+  // 已发布英文占位也是持久化匹配键，不能只匹配当前资源语言；调整翻译时须保留旧值。
+  private static readonly ENCRYPTION_TITLE_EN: string = 'Encrypted notification';
+  private static readonly MISSING_KEY_BODY_EN: string = 'Encryption key is not configured for this server';
+  private static readonly DECRYPTION_FAILED_BODY_EN: string = 'Decryption failed. Check the algorithm, mode, padding, and key';
   id: number = 0;
   appid: number = 0;
   title: string = '';
@@ -244,7 +248,7 @@ export class NotifyMessage extends Object {
     return this.encrypted && this.migrationReady && !this.isExpired(now) && (!this.archive || resendArchived);
   }
 
-  /** 本地缓存不持久化 migrationReady；用同步写入的占位内容识别仍留在远端的解密失败项（兼容历史中文与当前语言变体）。 */
+  /** 本地缓存不持久化 migrationReady；兼容中英文历史及当前语言占位，识别仍留在远端的失败项。 */
   isDecryptionFailed(): boolean {
     if (!this.encrypted || this.ciphertext.length === 0) {
       return false;
@@ -292,15 +296,17 @@ export class NotifyMessage extends Object {
     }
   }
 
-  /** 解密失败识别用的占位标题集合：历史中文与当前语言变体去重合并。 */
+  /** 中英文历史占位与当前资源值合并，供模型及缓存 SQL 共用。 */
   static encryptionTitleVariants(): string[] {
-    const variants: string[] = [NotifyMessage.ENCRYPTION_TITLE, NotifyMessage.localizedEncryptionTitle()];
+    const variants: string[] = [NotifyMessage.ENCRYPTION_TITLE, NotifyMessage.ENCRYPTION_TITLE_EN,
+      NotifyMessage.localizedEncryptionTitle()];
     return Array.from(new Set<string>(variants));
   }
 
-  /** 解密失败识别用的占位正文集合：历史中文与当前语言变体去重合并。 */
+  /** 缺密钥与解密失败均须覆盖历史语言，不能用当前语言决定历史行状态。 */
   static decryptionBodyVariants(): string[] {
     const variants: string[] = [NotifyMessage.MISSING_KEY_BODY, NotifyMessage.DECRYPTION_FAILED_BODY,
+      NotifyMessage.MISSING_KEY_BODY_EN, NotifyMessage.DECRYPTION_FAILED_BODY_EN,
       NotifyMessage.localizedMissingKeyBody(), NotifyMessage.localizedDecryptionFailedBody()];
     return Array.from(new Set<string>(variants));
   }
@@ -312,7 +318,8 @@ export class NotifyMessage extends Object {
     }
     this.title = NotifyMessage.localizedEncryptionTitle();
     // 区分“未配置密钥”与“解密失败”两种占位正文，按对应文案的当前语言变体重写
-    const missingKeyVariants: string[] = [NotifyMessage.MISSING_KEY_BODY, NotifyMessage.localizedMissingKeyBody()];
+    const missingKeyVariants: string[] = [NotifyMessage.MISSING_KEY_BODY, NotifyMessage.MISSING_KEY_BODY_EN,
+      NotifyMessage.localizedMissingKeyBody()];
     this.body = missingKeyVariants.includes(this.body)
       ? NotifyMessage.localizedMissingKeyBody()
       : NotifyMessage.localizedDecryptionFailedBody();

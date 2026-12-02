@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-02T06:20:28Z",
+  "updated_at": "2026-12-02T06:36:24Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -87,9 +87,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "06f2af3a838d6c3515a3e7255407cae46104010b8202d3407c6b169565cb2663",
-      "size": 64131,
-      "normalized_sha256": "06f2af3a838d6c3515a3e7255407cae46104010b8202d3407c6b169565cb2663"
+      "sha256": "7f8a5ea161128b5d67980b45479202a3471fc3dda73e128facdc53144d8c6c5d",
+      "size": 64944,
+      "normalized_sha256": "7f8a5ea161128b5d67980b45479202a3471fc3dda73e128facdc53144d8c6c5d"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "3957bde80be500086c72baf1d65d8f81229d19b82ce5f7e53d558a4eb8a9d9e9",
-      "size": 61052,
-      "normalized_sha256": "3957bde80be500086c72baf1d65d8f81229d19b82ce5f7e53d558a4eb8a9d9e9"
+      "sha256": "7c17038dca2e9f967c168c07c0171cb5ca832d7d0339bd234960e55d3a4c6eca",
+      "size": 61596,
+      "normalized_sha256": "7c17038dca2e9f967c168c07c0171cb5ca832d7d0339bd234960e55d3a4c6eca"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -489,9 +489,9 @@
     },
     "entry/src/main/ets/model/NotifyMessage.ets": {
       "role": "index",
-      "sha256": "723c34aca13fadf23568094784099c841335b58b447c5aef651ba22e7394f7d5",
-      "size": 20347,
-      "normalized_sha256": "723c34aca13fadf23568094784099c841335b58b447c5aef651ba22e7394f7d5"
+      "sha256": "9d610d18b4b840baed46bc35f7196b44ceb7bef3694b50bd4dc8a35622c4b30f",
+      "size": 20906,
+      "normalized_sha256": "9d610d18b4b840baed46bc35f7196b44ceb7bef3694b50bd4dc8a35622c4b30f"
     },
     "entry/src/main/ets/model/ServerEntry.ets": {
       "role": "index",
@@ -1577,6 +1577,12 @@
       "sha256": "983231231c520f0ee35321b77c7bd84c64d0a736f83a9f03cb5b839ff5d96667",
       "size": 4025,
       "normalized_sha256": "983231231c520f0ee35321b77c7bd84c64d0a736f83a9f03cb5b839ff5d96667"
+    },
+    "scripts/placeholder-language.test.cjs": {
+      "role": "index",
+      "sha256": "50fc18a9631d6cd1ab2d415f0016749902f6744a9f889580f03b751586b6f84b",
+      "size": 6068,
+      "normalized_sha256": "50fc18a9631d6cd1ab2d415f0016749902f6744a9f889580f03b751586b6f84b"
     },
     "scripts/registration-errors.test.cjs": {
       "role": "index",
