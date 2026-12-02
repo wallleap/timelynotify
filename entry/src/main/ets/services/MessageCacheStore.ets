@@ -939,26 +939,31 @@ export class MessageCacheStore {
     }
   }
 
-  // 读取某设备的同步元信息（不存在则返回默认 0）
+  // 只有成功查询且无记录时才返回初始零值；读取失败不能冒充 deletedSince=0 基线。
   static async getMeta(deviceKey: string): Promise<SyncMeta> {
     const meta: SyncMeta = new SyncMeta();
     const db = await MessageCacheStore.getStore();
     if (!db) {
-      return meta;
+      throw new Error('无法读取通知同步元数据');
     }
     try {
       const sql: string =
         `SELECT max_id, del_cursor, history_cursor, history_complete FROM ${TABLE_META} WHERE device_key=?`;
       const rs: relationalStore.ResultSet = await db.querySql(sql, [deviceKey]);
-      if (rs.goToFirstRow()) {
-        meta.maxId = rs.getLong(rs.getColumnIndex('max_id'));
-        meta.delCursor = rs.getLong(rs.getColumnIndex('del_cursor'));
-        meta.historyCursor = rs.getLong(rs.getColumnIndex('history_cursor'));
-        meta.historyComplete = rs.getLong(rs.getColumnIndex('history_complete')) === 1;
+      try {
+        if (rs.goToFirstRow()) {
+          meta.maxId = rs.getLong(rs.getColumnIndex('max_id'));
+          meta.delCursor = rs.getLong(rs.getColumnIndex('del_cursor'));
+          meta.historyCursor = rs.getLong(rs.getColumnIndex('history_cursor'));
+          meta.historyComplete = rs.getLong(rs.getColumnIndex('history_complete')) === 1;
+        }
+      } finally {
+        // 字段读取异常也释放结果集，整份元数据成功读取后才允许同步继续。
+        rs.close();
       }
-      rs.close();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'getMeta 失败：%{public}s', formatError(err));
+      throw err instanceof Error ? err : new Error(formatError(err));
     }
     return meta;
   }
