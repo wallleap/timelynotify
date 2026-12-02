@@ -167,15 +167,12 @@ jobs:
       # ------------------------------------------------------------
       # 单元测试（Hypium 本地 UT，不需要设备）
       # ------------------------------------------------------------
+      - name: 检查 Hypium 结果门禁回归
+        if: matrix.build_mode == 'debug'
+        run: node --test scripts/hypium-ci.test.cjs
+
       - name: 运行本地单元测试（Hypium）
         if: matrix.build_mode == 'debug'
-        continue-on-error: true
-        run: |
-          if grep -q '@ohos/hypium' entry/oh-package.json5 2>/dev/null \
-             || grep -q '@ohos/hypium' oh-package.json5 2>/dev/null; then
-            echo "=== 检测到 Hypium 依赖，尝试执行 testLocal ==="
-            "$HVIGORW" test --mode module -p product=default -p module=entry@default --no-daemon 2>&1 | tail -40 \
-              || echo "（Hypium 本地测试执行失败已忽略，可在本地验证）"
-          else
-            echo "未检测到 Hypium 依赖，跳过单元测试"
-          fi
+        # 运行或 Runner 环境异常会阻断检查；卡住由步骤超时终止。
+        timeout-minutes: 10
+        run: bash .github/scripts/run-hypium-tests.sh

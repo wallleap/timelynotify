@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-02T15:26:43Z",
+  "updated_at": "2026-12-02T15:34:06Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -9,17 +9,29 @@
       "size": 291,
       "normalized_sha256": "21fa16a2122e2b0360b47502c577428b645437e08e9e87ffba661f84853cb476"
     },
+    ".github/scripts/check-hypium-result.cjs": {
+      "role": "index",
+      "sha256": "8aa6100a15e1d649fef81605d5e0a88694df57b5e8df3517ed1759bbb09b012b",
+      "size": 2840,
+      "normalized_sha256": "8aa6100a15e1d649fef81605d5e0a88694df57b5e8df3517ed1759bbb09b012b"
+    },
     ".github/scripts/check-immersive-boundary.sh": {
       "role": "index",
       "sha256": "1d4a8587e8a4316bef55d0e074da6a96d841d8dcd7583367e5da741661dc448c",
       "size": 1690,
       "normalized_sha256": "1d4a8587e8a4316bef55d0e074da6a96d841d8dcd7583367e5da741661dc448c"
     },
+    ".github/scripts/run-hypium-tests.sh": {
+      "role": "index",
+      "sha256": "8aa0e283090b795b7e0abe0e4ce9316af7e0b5104c67afaa38aec8b02d2fe919",
+      "size": 870,
+      "normalized_sha256": "8aa0e283090b795b7e0abe0e4ce9316af7e0b5104c67afaa38aec8b02d2fe919"
+    },
     ".github/workflows/build-check.yml": {
       "role": "index",
-      "sha256": "e63744c1172b6aa432e08252436053c9edd93599e5d183f0db18a6a1999c8cf0",
-      "size": 8426,
-      "normalized_sha256": "e63744c1172b6aa432e08252436053c9edd93599e5d183f0db18a6a1999c8cf0"
+      "sha256": "b9b3922c652764053fa77f36f7fcaf0bcb4a1135326064f6042d4193bb17b598",
+      "size": 8165,
+      "normalized_sha256": "b9b3922c652764053fa77f36f7fcaf0bcb4a1135326064f6042d4193bb17b598"
     },
     ".github/workflows/docker-image.yml": {
       "role": "index",
@@ -99,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "628c871da16003d388b651ecd72b005e9920ff6411066d2bb394627f6a168b22",
-      "size": 4117,
-      "normalized_sha256": "628c871da16003d388b651ecd72b005e9920ff6411066d2bb394627f6a168b22"
+      "sha256": "cd4d4a7c7a0d1b2e3b56c7cb7c8fb890b7956ec27e1a4f6f064e52b95ea49b09",
+      "size": 5175,
+      "normalized_sha256": "cd4d4a7c7a0d1b2e3b56c7cb7c8fb890b7956ec27e1a4f6f064e52b95ea49b09"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "1e69a1a8e253a15bab22bf258bbe9f0514a810c4bbfc29eb42b4215503d828c9",
-      "size": 66464,
-      "normalized_sha256": "1e69a1a8e253a15bab22bf258bbe9f0514a810c4bbfc29eb42b4215503d828c9"
+      "sha256": "054c05b5e455d159ca1141d984c3806e20439652a0475b85a83ca92f1a2f56e9",
+      "size": 67419,
+      "normalized_sha256": "054c05b5e455d159ca1141d984c3806e20439652a0475b85a83ca92f1a2f56e9"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1774,6 +1786,12 @@
       "sha256": "2ab9f891e27950a78b5d17d0c5556e01ce4e8d9239df09af3fd579e170e1aec4",
       "size": 14196,
       "normalized_sha256": "2ab9f891e27950a78b5d17d0c5556e01ce4e8d9239df09af3fd579e170e1aec4"
+    },
+    "scripts/hypium-ci.test.cjs": {
+      "role": "index",
+      "sha256": "0f6746e07b3244c2a2db6afa1654537ddbcf96c485fd25fe5e2c47b475eebf99",
+      "size": 6730,
+      "normalized_sha256": "0f6746e07b3244c2a2db6afa1654537ddbcf96c485fd25fe5e2c47b475eebf99"
     },
     "scripts/language-save.test.cjs": {
       "role": "index",
