@@ -825,12 +825,15 @@ export class MessageCacheStore {
     return messages;
   }
 
-  /** 整组及全部删除读取指定视图内的失败项，包含未加载到列表的历史。 */
+  /** 整组及全部删除读取失败项；数据库不可用或读取失败必须拒绝，避免跳过远端检查。 */
   static async loadDecryptionFailures(deviceKeys: string[], groupKey: string | null = null): Promise<NotifyMessage[]> {
     const messages: NotifyMessage[] = [];
-    const db = await MessageCacheStore.getStore();
-    if (!db || deviceKeys.length === 0) {
+    if (deviceKeys.length === 0) {
       return messages;
+    }
+    const db = await MessageCacheStore.getStore();
+    if (!db) {
+      throw new Error('无法读取待删除通知');
     }
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
@@ -847,15 +850,19 @@ export class MessageCacheStore {
         args.push(groupKey);
       }
       const rs: relationalStore.ResultSet = await db.querySql(sql, args);
-      if (rs.goToFirstRow()) {
-        do {
-          const message: NotifyMessage = rowToMessage(rs);
-          if (message.isDecryptionFailed()) {
-            messages.push(message);
-          }
-        } while (rs.goToNextRow());
+      try {
+        if (rs.goToFirstRow()) {
+          do {
+            const message: NotifyMessage = rowToMessage(rs);
+            if (message.isDecryptionFailed()) {
+              messages.push(message);
+            }
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        // 失败项未完整读出时，页面中止删除；异常路径也必须释放结果集。
+        rs.close();
       }
-      rs.close();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'loadDecryptionFailures 失败：%{public}s', formatError(err));
       throw err instanceof Error ? err : new Error(formatError(err));

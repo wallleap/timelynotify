@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-03T04:25:48Z",
+  "updated_at": "2026-12-03T04:33:52Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "7e3c2fb063269785c8ac9acbe3a3e741bec2a579e931510551270841ca4372f5",
-      "size": 15784,
-      "normalized_sha256": "7e3c2fb063269785c8ac9acbe3a3e741bec2a579e931510551270841ca4372f5"
+      "sha256": "65fbcacd4197205ad38134d9589b712a5165f56fa7a975e1d1128e1527908ea3",
+      "size": 16636,
+      "normalized_sha256": "65fbcacd4197205ad38134d9589b712a5165f56fa7a975e1d1128e1527908ea3"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "ba3a7d54d1057f43063f0d5f829e41cf9aed771d2b8ff41ca810a30f720bf899",
-      "size": 70000,
-      "normalized_sha256": "ba3a7d54d1057f43063f0d5f829e41cf9aed771d2b8ff41ca810a30f720bf899"
+      "sha256": "faff3f3ab6a7bc49b896658f4f7566f543055ada065c9e1d69a3e102ea60c243",
+      "size": 70003,
+      "normalized_sha256": "faff3f3ab6a7bc49b896658f4f7566f543055ada065c9e1d69a3e102ea60c243"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -824,9 +824,9 @@
     },
     "entry/src/main/ets/services/MessageCacheStore.ets": {
       "role": "index",
-      "sha256": "1e88621a7bcc08c752f8d229ae74a9a915581ef3671336d8041b3ca3d7e089c7",
-      "size": 64067,
-      "normalized_sha256": "1e88621a7bcc08c752f8d229ae74a9a915581ef3671336d8041b3ca3d7e089c7"
+      "sha256": "69d9ed062dd08850f97be4fef4d2b620eedf623a3fa543ff194287b3709b3424",
+      "size": 64314,
+      "normalized_sha256": "69d9ed062dd08850f97be4fef4d2b620eedf623a3fa543ff194287b3709b3424"
     },
     "entry/src/main/ets/services/MessageCryptoService.ets": {
       "role": "index",
@@ -1801,9 +1801,9 @@
     },
     "scripts/notify-history-scope.test.cjs": {
       "role": "index",
-      "sha256": "75c762dd05065f8b8c5c24a3cfcdd068604a5e2ca59033507cdbbaa1f398a61a",
-      "size": 30347,
-      "normalized_sha256": "75c762dd05065f8b8c5c24a3cfcdd068604a5e2ca59033507cdbbaa1f398a61a"
+      "sha256": "9430df7b5adb001f7db09f2b27013e4793263aaac51a983a9a3aefa64e65f550",
+      "size": 36342,
+      "normalized_sha256": "9430df7b5adb001f7db09f2b27013e4793263aaac51a983a9a3aefa64e65f550"
     },
     "scripts/package-local-docs.cjs": {
       "role": "index",

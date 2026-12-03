@@ -33,7 +33,8 @@ function fixture(t) {
   const db = new DatabaseSync(':memory:'); db.exec(cache.SQL_CREATE_MSG); t.after(() => db.close());
   const state = { closed: 0, transactions: 0, queries: [], fail: '', failSql: () => false, failKind: '', failAtRow: 0,
     queryHold: null, unavailable: false, sourceHold: null, notices: [],
-    searchSchedules: 0, countRefreshes: 0 };
+    searchSchedules: 0, countRefreshes: 0, syncStarts: 0, syncEnds: 0,
+    remoteCalls: [], remoteHandler: null };
   cache.MessageCacheStore.getStore = async () => state.unavailable ? null : {
     querySql: async (sql, args = []) => {
       state.queries.push(sql);
@@ -75,7 +76,7 @@ function fixture(t) {
     'refreshVisibleAfterSyncPage', 'fetchSearchPage', 'applySearchPage', 'parseDeletePairs',
     'deleteManualIdsWhileSyncPaused', 'updateSyncErrorPresentation', 'needGuideToConfig',
     'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection',
-    'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction'];
+    'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction', 'deleteManualIds', 'finishManualDeletion'];
   const methods = names.map(name => {
     const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
       viewSource.indexOf(`  private async ${name}(`);
@@ -87,8 +88,13 @@ function fixture(t) {
     ...identity, showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
     FLAT_PAGE_SIZE: 500, hilog: log, DOMAIN: 0, TAG: 'test',
     NotifyContextAction: { SelectGroup: 'select-group' },
-    NotifySyncService: { getInstance: () => ({ getErrors: () => new Map() }) },
-    NotifyMessageService: { getInstance: () => { throw new Error('不得触发网络'); } }
+    NotifySyncService: { getInstance: () => ({ getErrors: () => new Map(),
+      beginManualDeletion: async () => { state.syncStarts++; }, endManualDeletion: () => { state.syncEnds++; } }) },
+    NotifyMessageService: { getInstance: () => {
+      state.remoteCalls.push('service');
+      if (!state.remoteHandler) throw new Error('不得触发网络');
+      return state.remoteHandler;
+    } }
   });
   const view = new View(); Object.assign(view, {
     viewAll: true, storedHistoryKeys: [], historyScopeReady: false, historyScopeReadFailed: false,
@@ -507,3 +513,96 @@ for (const failure of ['null', 'throw']) {
     });
   }
 }
+
+// 失败项检查必须完整成功，之后才允许检查服务器实例或删除任何本地/远端记录。
+const failureSql = sql => sql.startsWith('SELECT *') && sql.includes("encrypted=1 AND ciphertext<>''");
+const pairFailureSql = sql => sql.startsWith('SELECT *') && sql.includes('device_key=? AND id IN');
+
+/** 将虚构通知标为缺密钥占位，使用实际模型的历史文案而非依赖当前界面语言。 */
+function markEncrypted(f) {
+  f.db.prepare('UPDATE notify_message SET encrypted=1,ciphertext=?,title=?,body=?').run(
+    'fictional-ciphertext', f.model.encryptionTitleVariants()[0], f.model.decryptionBodyVariants()[0]);
+}
+
+for (const group of [null, 'g']) {
+  for (const failKind of ['query', 'first', 'column', 'field', 'next', 'close']) {
+    test(`${group === null ? '全部' : '整组'}失败项 ${failKind} 拒绝而非交付部分结果，释放后可重试`, async t => {
+      const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2); markEncrypted(f);
+      f.state.failSql = failureSql; f.state.failKind = failKind;
+      await assert.rejects(f.cache.loadDecryptionFailures(['deleted'], group));
+      assert.equal(f.state.closed, failKind === 'query' ? 0 : 1);
+      f.state.failKind = '';
+      assert.equal((await f.cache.loadDecryptionFailures(['deleted'], group)).length, 2);
+    });
+  }
+
+  test(`${group === null ? '全部' : '整组'}身份读完后数据库不可用，中止删除、提示重试并释放同步门禁`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2); markEncrypted(f);
+    await f.view.refreshVisibleAfterSyncPage(1);
+    const getStore = f.cache.getStore; let calls = 0;
+    f.cache.getStore = async () => ++calls === 2 ? null : getStore();
+    const result = await f.view.deleteManualIds(null, group);
+    assert.equal(result.localFailed, true); assert.equal(result.deletedIds.length, 0);
+    assert.equal(f.state.syncStarts, 1); assert.equal(f.state.syncEnds, 1);
+    assert.equal(f.state.transactions, 0); assert.deepEqual(f.state.remoteCalls, []);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+    await f.view.finishManualDeletion(result, {});
+    assert.deepEqual(f.state.notices, ['app.string.notify_delete_failed_retry']);
+    f.cache.getStore = getStore;
+    const retry = await f.view.deleteManualIds(null, group);
+    assert.equal(retry.localFailed, false); assert.equal(retry.deletedIds.length, 2);
+    assert.equal(f.state.syncStarts, 2); assert.equal(f.state.syncEnds, 2);
+  });
+
+  test(`${group === null ? '全部' : '整组'}失败项第二条才损坏，也不删除已读出的第一条`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2); markEncrypted(f);
+    await f.view.refreshVisibleAfterSyncPage(1);
+    f.state.failSql = failureSql; f.state.failKind = 'field'; f.state.failAtRow = 1;
+    const closed = f.state.closed;
+    const result = await f.view.deleteManualIds(null, group);
+    assert.equal(result.localFailed, true); assert.equal(result.deletedIds.length, 0);
+    assert.equal(f.state.closed - closed, 2); // 身份枚举及失败项结果集均释放。
+    assert.equal(f.state.transactions, 0); assert.deepEqual(f.state.remoteCalls, []);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+  });
+}
+
+test('失败项查询区分数据库不可用、明确空来源和正常无匹配记录', async t => {
+  const f = fixture(t); f.state.unavailable = true;
+  await assert.rejects(f.cache.loadDecryptionFailures(['deleted']));
+  assert.equal((await f.cache.loadDecryptionFailures([])).length, 0);
+  f.state.unavailable = false; f.add('deleted', 1);
+  assert.equal((await f.cache.loadDecryptionFailures(['deleted'])).length, 0);
+});
+
+test('单条/多选检查保持原有失败拒绝规则，跨第二批失败不交付前500条', async t => {
+  const f = fixture(t);
+  for (let id = 1; id <= 501; id++) f.add('deleted', id);
+  markEncrypted(f);
+  let batch = 0; f.state.failSql = sql => pairFailureSql(sql) && ++batch === 2;
+  f.state.failKind = 'field';
+  await assert.rejects(f.cache.loadDecryptionFailuresByPairs(['deleted'],
+    Array.from({ length: 501 }, (_, i) => ({ deviceKey: 'deleted', id: i + 1 }))));
+  assert.equal(f.state.closed, 2); assert.equal(f.state.transactions, 0);
+  f.state.unavailable = true;
+  await assert.rejects(f.cache.loadDecryptionFailuresByPairs(['deleted'], [{ deviceKey: 'deleted', id: 1 }]));
+});
+
+test('当前实例失败项检查失败不触发远端请求，重试成功后仍先验实例再删远端和本地', async t => {
+  const f = fixture(t); const key = '["db:active-instance","current"]';
+  f.manager.servers[0].historyKeys = [key]; f.add(key, 1); markEncrypted(f);
+  await f.view.refreshVisibleAfterSyncPage(1);
+  f.state.remoteHandler = {
+    getMessages: async () => { f.state.remoteCalls.push('probe'); return { ok: true, instancePersistent: true, instanceId: 'active-instance' }; },
+    deleteMessage: async id => { f.state.remoteCalls.push(`delete:${id}`); return ''; }
+  };
+  f.state.failSql = failureSql; f.state.failKind = 'next';
+  const failure = await f.view.deleteManualIds(null, null);
+  assert.equal(failure.localFailed, true); assert.deepEqual(f.state.remoteCalls, []);
+  assert.equal(f.state.transactions, 0);
+  f.state.failKind = '';
+  const result = await f.view.deleteManualIds(null, null);
+  assert.equal(result.localFailed, false); assert.equal(result.remoteFailed, 0); assert.equal(result.deletedIds.length, 1);
+  assert.deepEqual(f.state.remoteCalls, ['service', 'probe', 'service', 'delete:1']);
+  assert.equal(f.state.transactions, 1);
+});

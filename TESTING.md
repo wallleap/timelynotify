@@ -111,6 +111,8 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 `getAllIdentities()` 与 `getGroupIdentities()` 同样以 `null` 表示数据库、查询、列／字段、游标或关闭失败，不交付已读出的部分身份；正常空库、空组和明确空来源仍返回空数组。全选、组选及长按“多选分组”失败时保留原选择、提示重试；退出会话、切换来源、较新选择操作或菜单失效后的迟到失败不提示。全部／整组删除拿不到完整身份时，在读取解密失败项、发远端删除或执行本地删除事务前中止，返回现有失败结果。`notify-history-scope.test.cjs` 用真实身份 SQL 注入各阶段故障并检查无删除副作用；`selection-actions.test.cjs` 用可控延迟覆盖空失败／意外异常、重试及旧会话隔离。不改变已知正常身份的删除规则。
 
+删除前的解密失败项检查继续使用原有异常契约：`loadDecryptionFailures()` 对非空来源在数据库不可用或查询、读取、关闭失败时抛错，不把失败当成没有失败项；明确空来源及正常无匹配记录仍返回空数组。结果集统一在 `finally` 释放。页面已有 catch 在任何删除前中止，并通过原失败提示允许重试，同步删除门禁由原 finally 释放；正常当前实例仍先验证实例再删远端，旧来源仍只清本地。`notify-history-scope.test.cjs` 验证身份读取后数据库不可用、部分失败项读取中断、无远端／本地删除副作用、重试顺序及门禁释放，并对已有 `loadDecryptionFailuresByPairs()` 的第二批失败保护作回归。不修改返回类型或删除规则，不验证真实网络和设备存储故障。
+
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/notify-history-scope.test.cjs scripts/selection-actions.test.cjs scripts/selected-export.test.cjs
