@@ -25,6 +25,8 @@ function fixture(t) {
   const app = { AppContextStore: { getInstance: () => ({ getContext: () => null }) } };
   const identity = evaluate(read('utils/NotifyIdentity.ets'));
   const model = evaluate(read('model/NotifyMessage.ets'), { '../common/AppContextStore': app });
+  const serverModel = evaluate(read('model/ServerEntry.ets'));
+  const selection = evaluate(read('components/notify/NotifySelectionUtils.ets'), { '../../utils/NotifyIdentity': identity });
   const log = { info() {}, warn() {}, error() {} };
   const cache = evaluate(read('services/MessageCacheStore.ets') + '\nexport { SQL_CREATE_MSG };', {
     '@kit.ArkData': {}, '@kit.PerformanceAnalysisKit': { hilog: log }, '../common/AppContextStore': app,
@@ -34,7 +36,7 @@ function fixture(t) {
   const state = { closed: 0, transactions: 0, queries: [], fail: '', failSql: () => false, failKind: '', failAtRow: 0,
     queryHold: null, unavailable: false, sourceHold: null, notices: [],
     searchSchedules: 0, countRefreshes: 0, syncStarts: 0, syncEnds: 0,
-    remoteCalls: [], remoteHandler: null };
+    remoteCalls: [], remoteHandler: null, syncHold: null };
   cache.MessageCacheStore.getStore = async () => state.unavailable ? null : {
     querySql: async (sql, args = []) => {
       state.queries.push(sql);
@@ -66,8 +68,9 @@ function fixture(t) {
     }
   };
   const manager = {
-    servers: [{ id: 'active', deviceKey: 'current', instanceId: 'active-instance', historyKeys: ['active', 'old-instance'] },
-      { id: 'no-key', deviceKey: '', instanceId: '', historyKeys: ['no-key-history'] }],
+    servers: [Object.assign(new serverModel.ServerEntry('active', 'Active', 'https://active.invalid', false, 'current', 'token-active'),
+      { instanceId: 'active-instance', historyKeys: ['active', 'old-instance'] }),
+      Object.assign(new serverModel.ServerEntry('no-key', '', 'https://b.invalid'), { historyKeys: ['no-key-history'] })],
     current: 0, getList() { return this.servers.slice(); }, getCurrentServer() { return this.servers[this.current]; },
     getHistoryKeysForServer: server => server.historyKeys.slice(), getLegacyUnknownKeys: () => ['unknown']
   };
@@ -76,7 +79,10 @@ function fixture(t) {
     'refreshVisibleAfterSyncPage', 'fetchSearchPage', 'applySearchPage', 'parseDeletePairs',
     'deleteManualIdsWhileSyncPaused', 'updateSyncErrorPresentation', 'needGuideToConfig',
     'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection',
-    'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction', 'deleteManualIds', 'finishManualDeletion'];
+    'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction', 'deleteManualIds', 'finishManualDeletion',
+    'captureManualDeleteRequest', 'isManualDeleteUiCurrent', 'isManualDeleteConfirmationCurrent',
+    'confirmDeleteAll', 'confirmDeleteGroup', 'confirmDeleteSelected', 'confirmDeleteOne',
+    'toggleSelect', 'setSelected', 'enterEditMode', 'exitEditMode', 'openMessageDetail'];
   const methods = names.map(name => {
     const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
       viewSource.indexOf(`  private async ${name}(`);
@@ -85,11 +91,13 @@ function fixture(t) {
   }).join('\n');
   const { View } = evaluate(`class View { ${methods} }; exports.View=View;`, {}, {
     MessageCacheStore: cache.MessageCacheStore, ServerManager: { getInstance: () => manager },
-    ...identity, showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
+    ...identity, ...selection, ServerEntry: serverModel.ServerEntry,
+    setTimeout: () => 0, showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
     FLAT_PAGE_SIZE: 500, hilog: log, DOMAIN: 0, TAG: 'test',
     NotifyContextAction: { SelectGroup: 'select-group' },
     NotifySyncService: { getInstance: () => ({ getErrors: () => new Map(),
-      beginManualDeletion: async () => { state.syncStarts++; }, endManualDeletion: () => { state.syncEnds++; } }) },
+      beginManualDeletion: async () => { state.syncStarts++; if (state.syncHold) await state.syncHold; },
+      endManualDeletion: () => { state.syncEnds++; } }) },
     NotifyMessageService: { getInstance: () => {
       state.remoteCalls.push('service');
       if (!state.remoteHandler) throw new Error('不得触发网络');
@@ -103,15 +111,16 @@ function fixture(t) {
     syncRevision: 1, displayedSyncRevision: -1, groupEnabled: false, messages: [], groupTotals: new Map(),
     selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
     selectionGroupRequests: new Map(), selectedIds: [], isEditing: true,
+    expandedGroups: [], selectedMessage: null, showDetail: false, detailPresentationGeneration: 0,
     contextActionGeneration: 0, contextAllowed: true,
     canRunContextAction() { return this.contextAllowed; },
     cancelContextSelection() { this.contextActionGeneration++; },
-    enterEditMode() { this.isEditing = true; this.selectedIds = []; },
     holdingHandViewMounted: true, indexPageVisible: true, homeTabIndex: 0,
     searchActive: false, searchSeq: 1, searchQuery: 'history',
     searchResults: [], searchEntryPreview: false, searchTransitioning: false,
     totalCachedCount: 0, errorMsg: '', hasClientToken: false,
     getUIContext: () => ({}), resourceText: res => res.id,
+    formatResourceText: res => res.id, invalidateSelectedGroupCounts() {},
     isSearchPreviewVisible() { return this.searchActive; },
     refreshSelectedGroupCounts: () => { state.countRefreshes++; },
     scheduleSearch() { state.searchSchedules++; this.searchSeq++; }, finishSearchAutoScroll() {}
@@ -606,3 +615,189 @@ test('当前实例失败项检查失败不触发远端请求，重试成功后�
   assert.deepEqual(f.state.remoteCalls, ['service', 'probe', 'service', 'delete:1']);
   assert.equal(f.state.transactions, 1);
 });
+
+/** 可控异步点用于验证确认、暂停同步、查库与远端校验之间的范围变化。 */
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+/** 两个当前实例拥有相同数字 ID，所有远端交互仅由可断言的替身记录。 */
+async function snapshotFixture(t) {
+  const f = fixture(t);
+  const a = '["db:active-instance","current"]'; const b = '["db:b-instance","b-key"]';
+  f.manager.servers[0].historyKeys = [a];
+  Object.assign(f.manager.servers[1], { deviceKey: 'b-key', instanceId: 'b-instance', clientToken: 'token-b', historyKeys: [b] });
+  f.add(a, 1); f.add(b, 1); markEncrypted(f);
+  f.view.viewAll = false; await f.view.refreshVisibleAfterSyncPage(1);
+  const calls = [];
+  f.state.remoteHandler = {
+    getMessages: async (_ctx, _after, _before, _limit, _deleted, server) => {
+      calls.push(['probe', server.id, server.baseURL, server.deviceKey, server.clientToken, server.instanceId]);
+      return { ok: true, instancePersistent: true, instanceId: server.instanceId };
+    },
+    deleteMessage: async (id, _ctx, server) => {
+      calls.push(['delete', server.id, server.baseURL, server.deviceKey, server.clientToken, server.instanceId, id]); return '';
+    }
+  };
+  return { ...f, a, b, calls, aIdentity: JSON.stringify([a, 1]), bIdentity: JSON.stringify([b, 1]) };
+}
+
+for (const mode of ['all', 'group', 'selected']) {
+  for (const stage of ['sync-pause', 'identity-query']) {
+    test(`${mode} ${stage} 等待期间切换到同ID的服务B，仍只检查并删除已确认的A`, async t => {
+      const f = await snapshotFixture(t); const hold = deferred(); const entered = deferred();
+      if (stage === 'sync-pause') f.state.syncHold = hold.promise;
+      else f.state.queryHold = { match: sql => {
+        const matches = mode === 'selected' ? pairFailureSql(sql) : identitySql(sql);
+        if (matches) entered.resolve(); return matches;
+      }, promise: hold.promise };
+      const pending = f.view.deleteManualIds(mode === 'selected' ? [f.aIdentity] : null, mode === 'group' ? 'g' : null);
+      if (stage === 'identity-query') await entered.promise;
+      f.manager.current = 1; f.view.loadSeq++; f.view.contextActionGeneration++;
+      hold.resolve(); const result = await pending;
+      assert.equal(result.localFailed, false); assert.equal(result.remoteFailed, 0);
+      assert.deepEqual(Array.from(result.deletedIds), [f.aIdentity]);
+      assert.deepEqual(f.calls.map(call => [call[0], call[1]]), [['probe', 'active'], ['delete', 'active']]);
+      assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+      assert.equal(f.state.syncStarts, 1); assert.equal(f.state.syncEnds, 1);
+    });
+  }
+}
+
+test('已确认全部模式在切到单服务后仍只按原聚合快照执行，不重选当前范围', async t => {
+  const f = await snapshotFixture(t); f.view.viewAll = true;
+  await f.view.refreshVisibleAfterSyncPage(1);
+  const hold = deferred(); f.state.syncHold = hold.promise;
+  const pending = f.view.deleteManualIds(null);
+  f.view.viewAll = false; f.manager.current = 1; hold.resolve();
+  const result = await pending;
+  assert.deepEqual(new Set(result.deletedIds), new Set([f.aIdentity, f.bIdentity]));
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 0);
+});
+
+test('等待暂停同步时外部修改传入ID数组，不扩大已受理的多选删除', async t => {
+  const f = await snapshotFixture(t); const hold = deferred(); f.state.syncHold = hold.promise;
+  const ids = [f.aIdentity]; const pending = f.view.deleteManualIds(ids);
+  ids.push(f.bIdentity); hold.resolve(); const result = await pending;
+  assert.deepEqual(Array.from(result.deletedIds), [f.aIdentity]);
+  assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+});
+
+test('显式单条来源不在当前视图时，仍按目标来源检查失败项，不跳过远端校验', async t => {
+  const f = await snapshotFixture(t); f.manager.current = 1;
+  const result = await f.view.deleteManualIds([f.aIdentity]);
+  assert.deepEqual(Array.from(result.deletedIds), [f.aIdentity]);
+  assert.deepEqual(f.calls.map(call => call[1]), ['active', 'active']);
+});
+
+test('远端实例校验等待中修改原服务器对象，后续删除仍使用同一值副本', async t => {
+  const f = await snapshotFixture(t); const entered = deferred(); const hold = deferred();
+  const original = f.state.remoteHandler.getMessages;
+  f.state.remoteHandler.getMessages = async (...args) => { const result = await original(...args); entered.resolve(); await hold.promise; return result; };
+  const pending = f.view.deleteManualIds([f.aIdentity]); await entered.promise;
+  Object.assign(f.manager.servers[0], { baseURL: 'https://changed.invalid', deviceKey: 'changed-key',
+    clientToken: 'changed-token', instanceId: 'changed-instance' });
+  f.manager.servers[0].historyKeys.push('changed-history');
+  hold.resolve(); const result = await pending;
+  assert.equal(result.remoteFailed, 0);
+  assert.deepEqual(f.calls[0], ['probe', 'active', 'https://active.invalid', 'current', 'token-active', 'active-instance']);
+  assert.deepEqual(f.calls[1], ['delete', 'active', 'https://active.invalid', 'current', 'token-active', 'active-instance', 1]);
+});
+
+test('值副本不绕过实例校验：服务实际实例不匹配仍保留本地失败通知', async t => {
+  const f = await snapshotFixture(t);
+  f.state.remoteHandler.getMessages = async () => ({ ok: true, instancePersistent: true, instanceId: 'rebuilt-instance' });
+  const result = await f.view.deleteManualIds([f.aIdentity]);
+  assert.equal(result.remoteFailed, 1); assert.equal(result.deletedIds.length, 0);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+  assert.equal(f.calls.length, 0);
+});
+
+/** 四个确认入口共用实际确认校验；原生弹窗用可控确认结果代替。 */
+function openDeleteConfirmation(f, kind) {
+  const answer = deferred(); f.view.confirmDanger = () => answer.promise;
+  f.view.selectedIds = [f.aIdentity];
+  if (kind === 'all') f.view.confirmDeleteAll();
+  if (kind === 'group') f.view.confirmDeleteGroup({ groupKey: 'g', total: 1 });
+  if (kind === 'selected') f.view.confirmDeleteSelected();
+  if (kind === 'one') f.view.confirmDeleteOne(f.view.messages[0], true);
+  return answer;
+}
+
+for (const kind of ['all', 'group', 'selected', 'one']) {
+  for (const change of ['scope', 'selection', 'config', 'hidden']) {
+    test(`${kind}确认前${change}变化，旧确认不启动任何删除`, async t => {
+      const f = await snapshotFixture(t); const answer = openDeleteConfirmation(f, kind);
+      if (change === 'scope') f.manager.current = 1;
+      if (change === 'selection') { f.view.toggleSelect('new-id'); f.view.toggleSelect('new-id'); }
+      if (change === 'config') f.manager.servers[0].clientToken = 'changed-token';
+      if (change === 'hidden') { f.view.contextActionGeneration++; f.view.indexPageVisible = false; }
+      answer.resolve(true); await new Promise(setImmediate);
+      assert.equal(f.state.syncStarts, 0); assert.equal(f.state.transactions, 0);
+      assert.deepEqual(f.state.remoteCalls, []);
+      assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+    });
+  }
+}
+
+for (const kind of ['all', 'group', 'selected', 'one']) {
+  test(`${kind}正常确认固定目标并完成原界面收尾`, async t => {
+    const f = await snapshotFixture(t); const answer = openDeleteConfirmation(f, kind);
+    answer.resolve(true); await new Promise(setImmediate);
+    assert.equal(f.state.syncEnds, 1);
+    assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+    assert.equal(f.view.selectedIds.length, 0); assert.equal(f.view.isEditing, false);
+    assert.equal(f.state.notices.at(-1), 'app.string.notify_deleted_count');
+  });
+}
+
+test('组对象在确认期间被外部修改，不把原g组删除改成后来h组', async t => {
+  const f = await snapshotFixture(t); const answer = deferred(); f.view.confirmDanger = () => answer.promise;
+  const section = { groupKey: 'g', total: 1 }; f.view.confirmDeleteGroup(section); section.groupKey = 'h';
+  answer.resolve(true); await new Promise(setImmediate);
+  assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+});
+
+for (const change of ['selection', 'detail', 'scope', 'hidden']) {
+  test(`旧删除完成时已有新${change}，不退出新编辑或关闭新详情`, async t => {
+    const f = await snapshotFixture(t); f.view.selectedIds = [f.aIdentity];
+    const request = f.view.captureManualDeleteRequest([f.aIdentity], null, 1);
+    const result = await f.view.deleteManualIds(request.ids, null, request);
+    if (change === 'selection') f.view.toggleSelect(f.bIdentity);
+    if (change === 'detail') f.view.openMessageDetail(f.view.messages[0]);
+    if (change === 'scope') { f.manager.current = 1; f.view.contextActionGeneration++; }
+    if (change === 'hidden') { f.view.indexPageVisible = false; f.view.contextActionGeneration++; }
+    const selected = f.view.selectedIds; const detail = f.view.showDetail;
+    await f.view.finishManualDeletion(result, {}, request);
+    assert.equal(f.view.selectedIds, selected); assert.equal(f.view.isEditing, true);
+    assert.equal(f.view.showDetail, detail); assert.deepEqual(f.state.notices, []);
+  });
+}
+
+test('收尾刷新等待期间产生新选择，也不能被旧删除退出编辑', async t => {
+  const f = await snapshotFixture(t); f.view.selectedIds = [f.aIdentity];
+  const request = f.view.captureManualDeleteRequest([f.aIdentity], null, 1);
+  const result = await f.view.deleteManualIds(request.ids, null, request);
+  const hold = deferred(); const entered = deferred();
+  f.state.queryHold = { match: sql => { if (!totalsSql(sql)) return false; entered.resolve(); return true; }, promise: hold.promise };
+  const finishing = f.view.finishManualDeletion(result, {}, request); await entered.promise;
+  f.view.toggleSelect(f.bIdentity); const selected = f.view.selectedIds;
+  hold.resolve(); await finishing;
+  assert.equal(f.view.selectedIds, selected); assert.equal(f.view.isEditing, true);
+  assert.deepEqual(f.state.notices, []);
+});
+
+for (const reopened of [false, true]) {
+  test(`详情删除完成${reopened ? '不关闭重新打开的同一详情' : '关闭原详情'}`, async t => {
+    const f = await snapshotFixture(t); const message = f.view.messages[0];
+    f.view.isEditing = false; f.view.openMessageDetail(message);
+    const hold = deferred(); f.state.syncHold = hold.promise;
+    const answer = openDeleteConfirmation(f, 'one'); answer.resolve(true); await new Promise(setImmediate);
+    if (reopened) { f.view.showDetail = false; f.view.openMessageDetail(message); }
+    hold.resolve(); await new Promise(setImmediate);
+    assert.equal(f.view.showDetail, reopened);
+    assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+  });
+}

@@ -113,6 +113,10 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 删除前的解密失败项检查继续使用原有异常契约：`loadDecryptionFailures()` 对非空来源在数据库不可用或查询、读取、关闭失败时抛错，不把失败当成没有失败项；明确空来源及正常无匹配记录仍返回空数组。结果集统一在 `finally` 释放。页面已有 catch 在任何删除前中止，并通过原失败提示允许重试，同步删除门禁由原 finally 释放；正常当前实例仍先验证实例再删远端，旧来源仍只清本地。`notify-history-scope.test.cjs` 验证身份读取后数据库不可用、部分失败项读取中断、无远端／本地删除副作用、重试顺序及门禁释放，并对已有 `loadDecryptionFailuresByPairs()` 的第二批失败保护作回归。不修改返回类型或删除规则，不验证真实网络和设备存储故障。
 
+四个删除确认入口在打开确认框时记录来源、全部／单服务模式、已选身份或分组，以及服务器配置的值副本。确认前页面会话、范围、选择或远端配置已变化时，旧确认不启动删除；确认后已受理的请求固定原目标，在等待同步暂停、身份查询、失败项读取及远端校验期间都不重新选择当前页面来源。单条／多选按明确身份中的来源检查，不因目标已不在当前视图而跳过失败项。服务器副本只在内存使用，不持久化或记录凭据；仍须探测实际实例，不匹配则保留失败通知。
+
+删除完成可刷新当前可见列表，但旧请求不清除后来产生的选择、不退出新多选会话、不显示旧结果提示，也不关闭后来打开的详情；重新打开同一通知同样算新详情。查询意图及直接选择操作共用递增序号，详情另记录打开代次；收尾刷新等待后再次校验 UI 归属。本次删除使本地来源集合减少时，原操作仍能正常收尾。已发出的删除不能撤销，切换页面不会取消已确认的原目标操作。`notify-history-scope.test.cjs` 以可控确认、同步暂停、真实 SQLite 查询和远端替身验证同 ID 双来源、确认过期、数组／配置变更、实例不匹配及收尾隔离；不加载原生弹窗，不代表真机并发交互已验证。
+
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/notify-history-scope.test.cjs scripts/selection-actions.test.cjs scripts/selected-export.test.cjs

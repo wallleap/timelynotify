@@ -106,6 +106,25 @@ interface ManualDeleteResult {
   localFailed: boolean;
 }
 
+/** 用户确认的删除目标及界面归属；仅存内存，不持久化或记录服务器凭据。 */
+interface ManualDeleteRequest {
+  ids: string[] | null;
+  groupKey: string | null;
+  scopeKeys: string[];
+  readKeys: string[];
+  viewAll: boolean;
+  serverId: string;
+  expectedCount: number;
+  scopeReady: boolean;
+  servers: ServerEntry[];
+  contextGeneration: number;
+  selectionSequence: number;
+  selectedIds: string[];
+  editing: boolean;
+  detailGeneration: number;
+  detailVisible: boolean;
+}
+
 /** 入场期间先暂存空词首屏，待共享内容过渡结束后按原请求身份交接。 */
 interface SearchEntryPage {
   seq: number;
@@ -201,6 +220,7 @@ export struct NotifyView {
   private selectionActionGeneration: number = 0;
   // 较新的全选覆盖旧组操作，同组请求则仅交付最后一次明确意图。
   private selectionAllGeneration: number = 0;
+  // 查询及直接选择意图共用序号；删除收尾不能清除等待期间产生的新选择。
   private selectionRequestSequence: number = 0;
   private selectionGroupRequests: Map<string, number> = new Map<string, number>();
   // 导出选中消息：防重复触发
@@ -341,6 +361,8 @@ export struct NotifyView {
   private detailScroller: Scroller = new Scroller();
   // Sheet 返回优先交给当前详情清除文字选择，下一次返回才关闭详情。
   private detailSelectionController: NotifyDetailSelectionController = new NotifyDetailSelectionController();
+  // 每次打开详情都更新，含重新打开同一通知，防止旧删除关闭新的详情实例。
+  private detailPresentationGeneration: number = 0;
   // 「跳到底部」程序滚动进行中：屏蔽 handleListScroll 的方向判断，避免动画期间 onDidScroll 让按钮重现。
   private isAutoScrolling: boolean = false;
   // 自动贴底后继续隐藏按钮，直到真实手势把列表带离底部。
@@ -3019,6 +3041,7 @@ export struct NotifyView {
 
   /** 打开消息详情，供列表卡片统一回调。 */
   private openMessageDetail(message: NotifyMessage): void {
+    this.detailPresentationGeneration++;
     this.selectedMessage = message;
     this.showDetail = true;
     // detailScroller 跨次打开复用，待 Sheet 内 List 挂载后瞬时回到顶部，避免沿用上一条详情的滚动位置。
@@ -3212,6 +3235,7 @@ export struct NotifyView {
 
   // ====== 多选模式控制 ======
   private enterEditMode(): void {
+    this.selectionRequestSequence++;
     this.invalidateSelectedGroupCounts();
     this.selectionActionGeneration++;
     this.isEditing = true;
@@ -3219,6 +3243,7 @@ export struct NotifyView {
   }
 
   private exitEditMode(): void {
+    this.selectionRequestSequence++;
     this.invalidateSelectedGroupCounts();
     this.selectionActionGeneration++;
     this.isEditing = false;
@@ -3400,6 +3425,7 @@ export struct NotifyView {
 
   private onIsEditingChanged(): void {
     if (!this.isEditing) {
+      this.selectionRequestSequence++;
       this.invalidateSelectedGroupCounts();
       this.selectionActionGeneration++;
       if (this.selectedIds.length > 0) this.selectedIds = [];
@@ -3475,6 +3501,7 @@ export struct NotifyView {
   }
 
   private toggleSelect(id: string): void {
+    this.selectionRequestSequence++;
     this.selectionActionGeneration++;
     this.selectedIds = toggleSelectedMessage(this.selectedIds, id);
   }
@@ -3485,6 +3512,7 @@ export struct NotifyView {
   private setSelected(id: string, selected: boolean): void {
     const next: string[] = setSelectedMessage(this.selectedIds, id, selected);
     if (next !== this.selectedIds) {
+      this.selectionRequestSequence++;
       this.selectionActionGeneration++;
       this.selectedIds = next;
     }
@@ -3593,6 +3621,7 @@ export struct NotifyView {
       return;
     }
     if (this.isGroupExpanded(section.groupKey)) {
+      this.detailPresentationGeneration++;
       this.selectedMessage = section.messages[0];
       this.showDetail = true;
     } else {
@@ -3721,12 +3750,60 @@ export struct NotifyView {
     return pairs;
   }
 
-  /** 解密失败项先删除当前实例的远端副本；失败项留在本地，其他项按原逻辑本地删除。 */
-  private async deleteManualIds(ids: string[] | null, groupKey: string | null = null): Promise<ManualDeleteResult> {
+  /** 固定本地范围和服务器值副本，后续 await 不再从当前页面拼接删除目标。 */
+  private captureManualDeleteRequest(ids: string[] | null, groupKey: string | null,
+    expectedCount: number = this.totalCachedCount): ManualDeleteRequest {
+    const scopeKeys: string[] = this.getVisibleHistoryKeys().slice();
+    const snapshotIds: string[] | null = ids === null ? null : ids.slice();
+    const readKeys: string[] = snapshotIds === null ? scopeKeys.slice() :
+      Array.from(new Set<string>(this.parseDeletePairs(snapshotIds).map((pair: DeviceIdPair) => pair.deviceKey)));
+    const servers: ServerEntry[] = ServerManager.getInstance().getList().map((server: ServerEntry) => {
+      const snapshot: ServerEntry = new ServerEntry(server.id, server.name, server.baseURL, server.isBuiltIn,
+        server.deviceKey, server.clientToken);
+      snapshot.instanceId = server.instanceId;
+      snapshot.historyKeys = server.historyKeys.slice();
+      return snapshot;
+    });
+    return { ids: snapshotIds, groupKey, scopeKeys, readKeys, servers,
+      viewAll: this.viewAll,
+      serverId: this.viewAll ? '' : ServerManager.getInstance().getCurrentServer()?.id ?? '',
+      expectedCount,
+      scopeReady: !this.viewAll || this.historyScopeReady && !this.historyScopeReadFailed,
+      contextGeneration: this.contextActionGeneration,
+      selectionSequence: this.selectionRequestSequence,
+      selectedIds: this.selectedIds.slice(), editing: this.isEditing,
+      detailGeneration: this.detailPresentationGeneration, detailVisible: this.showDetail };
+  }
+
+  /** 原页面会话仍拥有收尾动作；来源集合会因本次删除变小，不能用它判断 UI 归属。 */
+  private isManualDeleteUiCurrent(request: ManualDeleteRequest): boolean {
+    return this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0 &&
+      request.contextGeneration === this.contextActionGeneration && request.viewAll === this.viewAll &&
+      (request.viewAll || request.serverId === (ServerManager.getInstance().getCurrentServer()?.id ?? '')) &&
+      request.selectionSequence === this.selectionRequestSequence && request.editing === this.isEditing &&
+      JSON.stringify(request.selectedIds) === JSON.stringify(this.selectedIds) &&
+      request.detailGeneration === this.detailPresentationGeneration && request.detailVisible === this.showDetail;
+  }
+
+  /** 确认前同时核对来源和远端配置，已变化的旧确认不启动删除。 */
+  private isManualDeleteConfirmationCurrent(request: ManualDeleteRequest): boolean {
+    const current: ServerEntry[] = ServerManager.getInstance().getList();
+    const before: string = JSON.stringify(request.servers.map((server: ServerEntry) =>
+      [server.id, server.baseURL, server.deviceKey, server.clientToken, server.instanceId]));
+    const after: string = JSON.stringify(current.map((server: ServerEntry) =>
+      [server.id, server.baseURL, server.deviceKey, server.clientToken, server.instanceId]));
+    return this.isManualDeleteUiCurrent(request) && before === after &&
+      JSON.stringify(request.scopeKeys) === JSON.stringify(this.getVisibleHistoryKeys());
+  }
+
+  /** 确认后的请求固定执行原目标；切换页面不取消已经受理的远端或本地删除。 */
+  private async deleteManualIds(ids: string[] | null, groupKey: string | null = null,
+    suppliedRequest?: ManualDeleteRequest): Promise<ManualDeleteResult> {
+    const request: ManualDeleteRequest = suppliedRequest ?? this.captureManualDeleteRequest(ids, groupKey);
     const sync: NotifySyncService = NotifySyncService.getInstance();
     try {
       await sync.beginManualDeletion();
-      return await this.deleteManualIdsWhileSyncPaused(ids, groupKey);
+      return await this.deleteManualIdsWhileSyncPaused(request.ids, request.groupKey, request);
     } catch (err) {
       hilog.warn(DOMAIN, TAG, '手动删除通知失败：%{public}s', err instanceof Error ? err.message : String(err));
       return { deletedIds: [], remoteFailed: 0, localFailed: true };
@@ -3736,17 +3813,18 @@ export struct NotifyView {
   }
 
   private async deleteManualIdsWhileSyncPaused(ids: string[] | null,
-    groupKey: string | null): Promise<ManualDeleteResult> {
+    groupKey: string | null, suppliedRequest?: ManualDeleteRequest): Promise<ManualDeleteResult> {
+    const request: ManualDeleteRequest = suppliedRequest ?? this.captureManualDeleteRequest(ids, groupKey);
     const result: ManualDeleteResult = { deletedIds: [], remoteFailed: 0, localFailed: false };
     // 全部/整组删除必须基于完整范围；读取失败时不能把部分清理报告为全部成功。
-    if (ids === null && this.viewAll && (!this.historyScopeReady || this.historyScopeReadFailed)) {
+    if (request.ids === null && !request.scopeReady) {
       result.localFailed = true;
       return result;
     }
-    const targetIds: string[] | null = ids ?? (groupKey === null
-      ? await MessageCacheStore.getAllIdentities(this.getVisibleHistoryKeys())
-      : await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), groupKey));
-    if (targetIds === null || targetIds.length === 0 && ids === null && this.totalCachedCount > 0) {
+    const targetIds: string[] | null = request.ids ?? (request.groupKey === null
+      ? await MessageCacheStore.getAllIdentities(request.readKeys)
+      : await MessageCacheStore.getGroupIdentities(request.readKeys, request.groupKey));
+    if (targetIds === null || targetIds.length === 0 && request.ids === null && request.expectedCount > 0) {
       result.localFailed = true;
       return result;
     }
@@ -3760,14 +3838,14 @@ export struct NotifyView {
     let failures: NotifyMessage[];
     try {
       // 指定通知时只检查目标主键；整组及全部删除仍覆盖尚未加载的历史。
-      failures = ids === null
-        ? await MessageCacheStore.loadDecryptionFailures(this.getVisibleHistoryKeys(), groupKey)
-        : await MessageCacheStore.loadDecryptionFailuresByPairs(this.getVisibleHistoryKeys(), pairs);
+      failures = request.ids === null
+        ? await MessageCacheStore.loadDecryptionFailures(request.readKeys, request.groupKey)
+        : await MessageCacheStore.loadDecryptionFailuresByPairs(request.readKeys, pairs);
     } catch (_err) {
       result.localFailed = true;
       return result;
     }
-    const servers: ServerEntry[] = ServerManager.getInstance().getList();
+    const servers: ServerEntry[] = request.servers;
     const remoteTargets: NotifyMessage[] = [];
     const remoteServers: ServerEntry[] = [];
     for (let i: number = 0; i < failures.length; i++) {
@@ -3822,12 +3900,20 @@ export struct NotifyView {
     return result;
   }
 
-  private async finishManualDeletion(result: ManualDeleteResult, uiCtx: UIContext): Promise<void> {
-    if (result.deletedIds.length > 0) {
-      await this.refreshVisibleAfterSyncPage(this.loadSeq, result.deletedIds);
-      this.expandedGroups = retainExpandableGroups(this.messages, this.expandedGroups, this.groupTotals);
-      this.exitEditMode();
+  private async finishManualDeletion(result: ManualDeleteResult, uiCtx: UIContext,
+    request?: ManualDeleteRequest): Promise<void> {
+    let ownsUi: boolean = request === undefined || this.isManualDeleteUiCurrent(request);
+    if (result.deletedIds.length > 0 && (request === undefined ||
+      this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0)) {
+      // 新范围仍应读取最新缓存，但不能用旧范围的删除快照优化或清理新选择。
+      await this.refreshVisibleAfterSyncPage(this.loadSeq, ownsUi ? result.deletedIds : null);
+      ownsUi = request === undefined || this.isManualDeleteUiCurrent(request);
+      if (ownsUi) {
+        this.expandedGroups = retainExpandableGroups(this.messages, this.expandedGroups, this.groupTotals);
+        this.exitEditMode();
+      }
     }
+    if (!ownsUi) return;
     if (result.localFailed) {
       showToast(uiCtx, $r('app.string.notify_delete_failed_retry'));
     } else if (result.remoteFailed > 0) {
@@ -3839,6 +3925,8 @@ export struct NotifyView {
 
   private confirmDeleteOne(m: NotifyMessage, closeDetailOnSuccess: boolean = false): void {
     const uiCtx: UIContext = this.getUIContext();
+    const identity: string = notifyIdentity(m);
+    const request: ManualDeleteRequest = this.captureManualDeleteRequest([identity], null, 1);
     // 正文按是否解密失败二选一；存在标题时以 %s 资源追加引用行后整体作为确认框消息
     const bodyText: string = this.resourceText(m.isDecryptionFailed() ?
       $r('app.string.notify_delete_failed_body') : $r('app.string.notify_delete_body'));
@@ -3847,12 +3935,19 @@ export struct NotifyView {
     this.confirmDanger(m.isDecryptionFailed() ? $r('app.string.notify_delete_decryption_failed_title') :
       $r('app.string.notify_delete_one_title'),
       messageText, $r('app.string.common_delete')).then(async (confirmed: boolean) => {
-      if (!confirmed) {
+      if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
-      const outcome: ManualDeleteResult = await this.deleteManualIds([notifyIdentity(m)]);
-      await this.finishManualDeletion(outcome, uiCtx);
-      if (outcome.deletedIds.length > 0 && closeDetailOnSuccess) {
+      const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.finishManualDeletion(outcome, uiCtx, request);
+      // 同一消息被重新打开也属于新的详情，不能被旧删除请求关闭。
+      if (outcome.deletedIds.indexOf(identity) >= 0 && closeDetailOnSuccess &&
+        request.detailVisible && this.showDetail && request.detailGeneration === this.detailPresentationGeneration &&
+        request.contextGeneration === this.contextActionGeneration && this.holdingHandViewMounted &&
+        request.viewAll === this.viewAll && (request.viewAll ||
+          request.serverId === (ServerManager.getInstance().getCurrentServer()?.id ?? '')) &&
+        this.indexPageVisible && this.homeTabIndex === 0 && this.selectedMessage !== null &&
+        notifyIdentity(this.selectedMessage) === identity) {
         this.showDetail = false;
       }
     });
@@ -3861,15 +3956,16 @@ export struct NotifyView {
   private confirmDeleteGroup(section: NotifySection): void {
     const uiCtx: UIContext = this.getUIContext();
     const count: number = section.total;
+    const request: ManualDeleteRequest = this.captureManualDeleteRequest(null, section.groupKey, count);
     this.confirmDanger($r('app.string.notify_delete_group_title'),
       $r('app.string.notify_delete_group_message', count),
       $r('app.string.notify_delete_all_button')).then(async (confirmed: boolean) => {
-      if (!confirmed) {
+      if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
       showToast(uiCtx, $r('app.string.notify_deleting_count', count));
-      const outcome: ManualDeleteResult = await this.deleteManualIds(null, section.groupKey);
-      await this.finishManualDeletion(outcome, uiCtx);
+      const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.finishManualDeletion(outcome, uiCtx, request);
     });
   }
 
@@ -3886,15 +3982,15 @@ export struct NotifyView {
   private confirmDeleteSelected(): void {
     const uiCtx: UIContext = this.getUIContext();
     const count: number = this.selectedIds.length;
+    const request: ManualDeleteRequest = this.captureManualDeleteRequest(this.selectedIds, null, count);
     this.confirmDanger($r('app.string.notify_delete_selected_title'),
       $r('app.string.notify_delete_selected_message', count),
       $r('app.string.notify_delete_all_button')).then(async (confirmed: boolean) => {
-      if (!confirmed) {
+      if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
-      const ids: string[] = [...this.selectedIds];
-      const outcome: ManualDeleteResult = await this.deleteManualIds(ids);
-      await this.finishManualDeletion(outcome, uiCtx);
+      const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.finishManualDeletion(outcome, uiCtx, request);
     });
   }
 
@@ -3905,16 +4001,17 @@ export struct NotifyView {
       showToast(uiCtx, $r('app.string.notify_nothing_to_delete'));
       return;
     }
+    const request: ManualDeleteRequest = this.captureManualDeleteRequest(null, null);
     this.confirmDanger($r('app.string.notify_clear_all_title'), this.viewAll
       ? $r('app.string.notify_clear_all_message')
       : $r('app.string.notify_clear_current_message'),
       $r('app.string.notify_delete_all_button')).then(async (confirmed: boolean) => {
-      if (!confirmed) {
+      if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
-      showToast(uiCtx, $r('app.string.notify_deleting_count', this.totalCachedCount));
-      const outcome: ManualDeleteResult = await this.deleteManualIds(null);
-      await this.finishManualDeletion(outcome, uiCtx);
+      showToast(uiCtx, $r('app.string.notify_deleting_count', request.expectedCount));
+      const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.finishManualDeletion(outcome, uiCtx, request);
     });
   }
 

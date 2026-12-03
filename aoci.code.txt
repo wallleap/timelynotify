@@ -13,7 +13,7 @@ hvigorfile.ts[FV5T]: F:接入Hvigor应用级内置构建任务 | R:code:entry/hv
 oh-package-lock.json5[FV5T]: F:锁定Hypium与Hamock开发依赖版本来源及完整性 | R:code:oh-package.json5 | A:lockfileVersion3 | S:自动生成锁文件由OHPM维护，不能手动改写
 oh-package.json5[FV6T]: F:声明OHPM工程模型、空运行依赖与官方测试开发依赖 | R:code:oh-package-lock.json5 | A:Hypium1.0.25、Hamock1.0.0 | S:无第三方运行依赖不代表没有测试依赖
 .gitmodules[FV6T]: F:声明docs-source文档仓库子模块的检出位置和远程来源 | R:code:scripts/package-local-docs.cjs | A:docs-source | S:文档版本由父仓库gitlink固定，构建应检出该版本而非远端最新分支
-TESTING.md[SQ6S]: F:说明CI门禁、服务器保存与历史范围，以及列表身份和失败项读取保护的验证边界 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/server-view-mode.test.cjs,code:scripts/notify-history-scope.test.cjs | A:Hypium、hdc运行步骤 | S:Hvigor零退仍验报告；Node不等于设备；ID范围非原子；历史无须注册；身份及失败项读取异常均删前中止；替身不证明真机
+TESTING.md[SQ6S]: F:说明CI门禁、服务器保存与历史读取保护，以及删除确认快照和收尾隔离的验证边界 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/server-view-mode.test.cjs,code:scripts/notify-history-scope.test.cjs | A:Hypium、hdc运行步骤 | S:Hvigor零退仍验报告；Node不等于设备；ID范围非原子；读取失败删前中止；旧确认失效、确认后固定原目标，已发删除不撤销；替身不证明真机
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/scripts/===
 check-immersive-boundary.sh[TQ7T]: F:扫描 ArkTS 代码并阻止组件绕过沉浸材质工具边界 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:脚本参数为可选源码根目录 | S:仅 ImmersiveUtil 可做能力判断与材质实例化；命中违规退出1，扫描错误退出2
@@ -164,7 +164,7 @@ JwsUtil.ets[KS5T]: F:解码IAP订单JWS的Base64URL载荷为UTF8字符串 | R:co
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/views/===
 MineView.ets[AU7L]: F:承载多语言我的页权限设置信息关于及受控捐赠入口，协调握姿标题动画 | R:code:entry/src/main/ets/components/minesections/NotifySettingsSection.ets,code:entry/src/main/ets/components/minesections/AboutFooter.ets,code:entry/src/main/ets/services/DonationService.ets,code:entry/src/main/ets/services/HoldingHandService.ets | A:MineView | S:捐赠总开关当前false，环境支持仍不可见；权限订阅独立只采最新查询；仅可见订阅握姿，离页废弃回调返回同步；Hds强制Stack
-NotifyView.ets[AU9L]: F:编排全部本地历史及单服务通知的同步搜索选择操作，保护失败快照及批量身份并适配内嵌详情 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/services/NotifySyncService.ets,code:entry/src/main/ets/utils/NotifyIdentity.ets,code:entry/src/main/ets/components/notify/NotifyContextMenu.ets,code:entry/src/main/ets/services/HoldingHandService.ets,code:entry/src/main/ets/services/NotifyClickSettingsService.ets | A:NotifyView | S:全部查库含删除服务；来源失败禁批量选删、搜索待完整范围；列表计数失败留快照、远端不清错；身份失败留选择、删前中止。空词快照非游标、转场拦返回；菜单查复合身份；删除停同步验实例、同版本复用。选择绑定会话来源，单选废旧批量、同组末意图异组合并、全选互废；短列表离顶触底收搜索、贴底触摸解屏蔽；跳底纵向握姿横向；推送复核偏好；750vp或折叠内嵌50%/480vp，关Sheet不清选择；Hds固定Stack
+NotifyView.ets[AU9L]: F:编排全部本地历史和单服务通知的同步搜索选择及删除快照，隔离旧确认收尾并适配握姿内嵌详情 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/services/NotifySyncService.ets,code:entry/src/main/ets/utils/NotifyIdentity.ets,code:entry/src/main/ets/components/notify/NotifyContextMenu.ets,code:entry/src/main/ets/services/HoldingHandService.ets,code:entry/src/main/ets/services/NotifyClickSettingsService.ets | A:NotifyView、删除确认(范围/选择/配置变化失效)、deleteManualIds(固定来源/身份/配置值副本)、finishManualDeletion(仅原会话收尾)、搜索(快照非游标/转场拦返回)、详情(750vp或折叠内嵌50%/480vp/关Sheet不清选择) | S:全部查库含删除服务；来源失败禁批量选删、搜索待完整范围；列表计数失败留快照、远端不清错；身份失败留选择且删前停。删除停同步验实例、同版本复用；凭据副本只存内存；同条详情重开换代次，直接选择也增意图序号。菜单查复合身份；选择绑定会话来源，单选废旧批量、同组末意图异组合并、全选互废；短列表离顶触底收搜索、贴底触摸解屏蔽；跳底纵向握姿横向；推送复核偏好；Hds固定Stack
 ServerView.ets[AU6L]: F:承载本地化服务器管理推送测试文档入口，按握姿过渡标题与添加按钮 | R:code:entry/src/main/ets/components/server/ServerList.ets,code:entry/src/main/ets/components/server/SampleCode.ets,code:entry/src/main/ets/services/HoldingHandService.ets | A:ServerView | S:添加点击才构造弹窗取最新材质；仅可见订阅握姿；菜单留白动画到位后才淡入标题；离页废弃回调返回同步；Hds固定Stack
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/===
@@ -284,7 +284,7 @@ server-delete.test.cjs[TC7M]: F:回归删除写盘恢复、至少一项、切换
 server-switch.test.cjs[TC7S]: F:回归选中ID写盘失败恢复、快速切换及删除顺序和注册启动时机 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器，Preferences内存磁盘及注册为替身；验证同目标先恢复和注册失败不回滚，不证明设备或弹窗表现
 server-switch-dialog.test.cjs[TU6M]: F:回归切换弹窗ID和范围两阶段等待失败重试、连点及关闭重开隔离 | R:code:entry/src/main/ets/components/notify/ServerSwitchDialog.ets | A:node --test、TYPESCRIPT_PATH | S:提取真实控制方法，管理器可控替身；关闭不取消已受理ID或范围保存，不证明ArkUI设备视觉
 server-view-mode.test.cjs[TC7S]: F:回归范围保存独立分区、写盘确认失败恢复重启及与配置共用队列 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器，Preferences缓存磁盘及注册为替身；同值先过恢复门禁，不验证真机故障
-notify-history-scope.test.cjs[TU7L]: F:回归历史范围、分组身份失败项读取故障、资源释放、选择重试、菜单隔离和删前门禁 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:内存SQLite执行真实查询及页面方法；注入故障验证501条历史、无删除副作用和同步门禁释放；远端为替身，不读应用库、不联网，不证明真机
+notify-history-scope.test.cjs[TU7L]: F:回归本地历史读取、选择删除门禁、确认快照及跨来源配置变更和新界面收尾隔离 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:内存SQLite及真实页面方法；可控确认/暂停/查询/远端替身验证同ID来源及501条历史；不读应用库、不联网、不加载原生弹窗，不证明真机
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作、错误提示、捐赠协议及语言设置的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:格式化占位须与默认资源及调用参数对应；应用语言服务选择en-US映射本资源目录
