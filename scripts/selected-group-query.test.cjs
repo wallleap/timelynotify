@@ -12,9 +12,14 @@ const source = fs.readFileSync(path.join(__dirname, '../entry/src/main/ets/servi
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
-  db.exec('CREATE TABLE notify_message (device_key TEXT NOT NULL, id INTEGER NOT NULL, group_key TEXT NOT NULL, PRIMARY KEY(device_key,id))');
-  const state = { queries: [], returned: 0, closed: 0, opened: 0, fail: '', failQuery: 1, unavailable: false };
-  const module = { exports: {}, require: name => {
+  db.exec('CREATE TABLE notify_message (device_key TEXT NOT NULL, id INTEGER NOT NULL, group_key TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(device_key,id))');
+  const state = { queries: [], returned: 0, closed: 0, opened: 0, fail: '', failQuery: 1, unavailable: false,
+    now: 1700000000000, nowCalls: 0, advanceAfterQuery: 0 };
+  // 只控制转译服务的时钟，不修改测试进程的全局 Date。
+  class QueryDate extends Date {
+    static now() { state.nowCalls++; return state.now; }
+  }
+  const module = { exports: {}, Date: QueryDate, require: name => {
     const mocks = { '@kit.ArkData': { relationalStore: {} }, '@kit.PerformanceAnalysisKit': { hilog: { warn() {} } },
       '../common/AppContextStore': {}, '../common/Constant': { DOMAIN: 0 }, '../model/NotifyMessage': {},
       '../utils/NotifyIdentity': {} };
@@ -34,6 +39,7 @@ function fixture(t) {
       const fail = state.queries.length === state.failQuery ? state.fail : '';
       if (fail === 'query') throw new Error('test-query');
       const rows = db.prepare(sql).all(...args);
+      state.now += state.advanceAfterQuery;
       state.returned += rows.length;
       let index = 0;
       return { goToFirstRow: () => { if (fail === 'first') throw new Error('test-first'); return rows.length > 0; },
@@ -44,8 +50,8 @@ function fixture(t) {
         close: () => { state.closed++; if (fail === 'close') throw new Error('test-close'); } };
     } };
   };
-  const insert = db.prepare('INSERT INTO notify_message VALUES(?,?,?)');
-  return { db, state, cache, add: (key, id, group) => insert.run(key, id, group),
+  const insert = db.prepare('INSERT INTO notify_message VALUES(?,?,?,?)');
+  return { db, state, cache, add: (key, id, group, expires = 0) => insert.run(key, id, group, expires),
     run: (keys, ids) => cache.getSelectedGroupCounts(keys, ids) };
 }
 const identity = (key, id) => JSON.stringify([key, id]);
@@ -85,7 +91,7 @@ for (const count of [499, 500, 501, 1001]) {
     assert.deepEqual(entries(result), [['same', count]]);
     assert.equal(f.state.queries.length, Math.ceil(count / 500));
     assert.equal(f.state.closed, Math.ceil(count / 500));
-    assert.ok(f.state.queries.every(query => query.args.length <= 501));
+    assert.ok(f.state.queries.every(query => query.args.length <= 502));
     assert.equal(f.state.returned, Math.ceil(count / 500));
   });
 }
@@ -126,4 +132,50 @@ test('存储不可用返回失败，正常无匹配返回空计数', async t => 
   f.state.unavailable = false;
   assert.deepEqual(entries(await f.run(['a'], [identity('a', 1)])), []);
   assert.equal(f.state.closed, 1);
+});
+
+
+test('永久、已过期、恰好到期与未来到期按同一口径筛选，与真实分组总数一致', async t => {
+  const f = fixture(t); const now = f.state.now;
+  f.add('a', 1, 'same', 0);
+  f.add('a', 2, 'same', now - 1);
+  f.add('a', 3, 'same', now);
+  f.add('a', 4, 'same', now + 1);
+  f.add('a', 5, 'same', 0); // 正常未选通知不能被误计入已选数。
+  const selected = await f.run(['a'], [1, 2, 3, 4].map(id => identity('a', id)));
+  assert.deepEqual(entries(selected), [['same', 2]]);
+  const totals = await f.cache.getAllGroupTotals(['a']);
+  assert.deepEqual(entries(totals), [['same', 3]]);
+  assert.ok(selected.get('same') <= totals.get('same'));
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS cnt FROM notify_message').get().cnt, 5);
+});
+
+test('全部已选通知都过期时返回正常空计数并释放，不清理数据库', async t => {
+  const f = fixture(t);
+  f.add('a', 1, 'expired', f.state.now - 1);
+  f.add('a', 2, 'expired', f.state.now);
+  assert.deepEqual(entries(await f.run(['a'], [identity('a', 1), identity('a', 2)])), []);
+  assert.equal(f.state.closed, 1);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS cnt FROM notify_message').get().cnt, 2);
+});
+
+test('跨来源及500条边界共用一个时间点，后续新查询使用新的时间点', async t => {
+  const f = fixture(t); const now = f.state.now; const selected = [];
+  for (let id = 1; id <= 501; id++) {
+    f.add('a', id, 'future', now + 50); selected.push(identity('a', id));
+  }
+  f.add('b', 1, 'future', now + 50); selected.push(identity('b', 1));
+  f.add('b', 2, 'forever', 0); selected.push(identity('b', 2));
+  f.state.advanceAfterQuery = 100;
+  assert.deepEqual(entries(await f.run(['a', 'b'], selected)), [['forever', 1], ['future', 502]]);
+  assert.equal(f.state.nowCalls, 1);
+  assert.equal(f.state.queries.length, 3);
+  assert.deepEqual(f.state.queries.map(query => query.args.at(-1)), [now, now, now]);
+  assert.ok(f.state.queries.every(query => query.args.length <= 502));
+  assert.equal(f.state.queries[0].args.length, 502); // 500 IDs、一个来源、一个时间点。
+  assert.ok(f.state.queries.every(query => query.plans.some(plan => /SEARCH.*device_key=\?.*id=\?/.test(plan))));
+  assert.deepEqual(entries(await f.run(['a', 'b'], selected)), [['forever', 1]]);
+  assert.equal(f.state.nowCalls, 2);
+  assert.deepEqual(f.state.queries.slice(3).map(query => query.args.at(-1)), [now + 300, now + 300, now + 300]);
+  assert.equal(f.state.closed, 6);
 });

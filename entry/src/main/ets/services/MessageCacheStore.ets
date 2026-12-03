@@ -1349,7 +1349,7 @@ export class MessageCacheStore {
    * 统计指定 device_keys 下，每个 group_key 中被选中的消息数量。
    * selectedIds 为 JSON.stringify([deviceKey, id]) 格式的身份字符串数组。
    * 按来源及已选 ID 命中复合主键，每批只返回 SQL 分组计数，避免扫描未选历史。
-   * null 表示读取失败，正常无匹配身份返回空 Map；不交付部分计数。
+   * 与列表一致只统计未过期通知；null 表示读取失败，正常无匹配返回空 Map，不交付部分计数。
    */
   static async getSelectedGroupCounts(deviceKeys: string[], selectedIds: string[]): Promise<Map<string, number> | null> {
     const counts: Map<string, number> = new Map<string, number>();
@@ -1371,22 +1371,24 @@ export class MessageCacheStore {
       }
     }
     if (idsByDevice.size === 0) return counts;
+    // 所有来源和批次共用本次调用的过期时间点，避免分批期间统计口径变化。
+    const now: number = Date.now();
     const db = await MessageCacheStore.getStore();
     if (!db) {
       return null;
     }
     try {
-      // 与现有复合主键批量操作一致，每批 500 个 ID 加一个来源参数。
+      // 每批仍为 500 个 ID，另绑定来源及统一过期时间点。
       const batchSize: number = 500;
       for (const deviceKey of Array.from(idsByDevice.keys())) {
         const ids: number[] = Array.from(idsByDevice.get(deviceKey)!);
         for (let offset: number = 0; offset < ids.length; offset += batchSize) {
           const batch: number[] = ids.slice(offset, offset + batchSize);
           const placeholders: string = batch.map(() => '?').join(',');
-          const args: Array<string | number> = [deviceKey, ...batch];
+          const args: Array<string | number> = [deviceKey, ...batch, now];
           const rs: relationalStore.ResultSet = await db.querySql(
             `SELECT group_key, COUNT(*) AS cnt FROM ${TABLE_MSG} ` +
-            `WHERE device_key=? AND id IN (${placeholders}) GROUP BY group_key`, args);
+            `WHERE device_key=? AND id IN (${placeholders}) AND (expires_at=0 OR expires_at>?) GROUP BY group_key`, args);
           try {
             if (rs.goToFirstRow()) {
               const gkIdx: number = rs.getColumnIndex('group_key');
