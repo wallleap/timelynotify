@@ -214,10 +214,12 @@ export struct NotifyView {
   @State @Watch('onSelectedIdsChanged') selectedIds: string[] = [];
   // 每个 group_key 当前选中的缓存消息数，供 group 头部"已选 X / Y"显示真实选中数量
   @State selectedGroupCounts: Map<string, number> = new Map<string, number>();
-  // 成功计数只对同一来源和选择有效，未知状态不冒充零值。
+  // 成功计数只对同一来源、选择和同步版本有效，未知状态不冒充零值。
   @State selectedGroupCountsKnown: boolean = false;
   private selectedGroupCountIds: string = '';
   private selectedGroupCountKeys: string = '';
+  // 同步可能删除或改变已选通知；版本变化后旧计数不能继续作为当前结果。
+  private selectedGroupCountRevision: number = -1;
   // 选择变化、退出多选及离页后，旧计数查询不能覆盖当前会话。
   private selectedGroupCountGeneration: number = 0;
   // 会话边界及单条手动选择使在途批量选择失效；不同组可独立合并。
@@ -3449,12 +3451,13 @@ export struct NotifyView {
     this.selectedGroupCountsKnown = false;
     this.selectedGroupCountIds = '';
     this.selectedGroupCountKeys = '';
+    this.selectedGroupCountRevision = -1;
   }
 
   /** 渲染时直接核对快照，避免 Watch 尚未执行时展示另一份选择的计数。 */
   private hasCurrentSelectedGroupCounts(): boolean {
     if (this.selectedIds.length === 0) return true;
-    return this.selectedGroupCountsKnown &&
+    return this.selectedGroupCountsKnown && this.selectedGroupCountRevision === this.syncRevision &&
       this.selectedGroupCountIds === JSON.stringify(this.selectedIds) &&
       this.selectedGroupCountKeys === JSON.stringify(this.getVisibleHistoryKeys());
   }
@@ -3462,6 +3465,7 @@ export struct NotifyView {
   /** 查询使用独立快照；只允许当前可见多选会话的最新结果写回。 */
   private async refreshSelectedGroupCounts(): Promise<void> {
     const generation: number = ++this.selectedGroupCountGeneration;
+    const revision: number = this.syncRevision;
     const ids: string[] = this.selectedIds.slice();
     const keys: string[] = this.getVisibleHistoryKeys().slice();
     if (!this.holdingHandViewMounted || !this.indexPageVisible || this.homeTabIndex !== 0 ||
@@ -3469,23 +3473,26 @@ export struct NotifyView {
       this.invalidateSelectedGroupCounts();
       return;
     }
-    // 同一快照刷新失败可保留有效旧值；换来源或选择时先作废，等待成功结果。
+    // 同一快照刷新失败可保留有效旧值；换来源、选择或同步版本时先作废，等待成功结果。
     if (!this.hasCurrentSelectedGroupCounts()) {
       this.selectedGroupCountsKnown = false;
       this.selectedGroupCounts = new Map<string, number>();
       this.selectedGroupCountIds = '';
       this.selectedGroupCountKeys = '';
+      this.selectedGroupCountRevision = -1;
     }
     try {
       const counts: Map<string, number> | null = await MessageCacheStore.getSelectedGroupCounts(keys, ids);
       // 同时核对实际状态，覆盖 @Watch 尚未执行但选择或来源已经变化的窗口。
-      if (generation !== this.selectedGroupCountGeneration || !this.holdingHandViewMounted ||
+      if (generation !== this.selectedGroupCountGeneration || revision !== this.syncRevision ||
+        !this.holdingHandViewMounted ||
         !this.indexPageVisible || this.homeTabIndex !== 0 || !this.isEditing ||
         JSON.stringify(ids) !== JSON.stringify(this.selectedIds) ||
         JSON.stringify(keys) !== JSON.stringify(this.getVisibleHistoryKeys())) return;
       if (counts === null) return;
       this.selectedGroupCountIds = JSON.stringify(ids);
       this.selectedGroupCountKeys = JSON.stringify(keys);
+      this.selectedGroupCountRevision = revision;
       this.selectedGroupCounts = counts;
       this.selectedGroupCountsKnown = true;
     } catch (err) {
@@ -4149,7 +4156,6 @@ export struct NotifyView {
           this.visibleDeviceKeys = this.getAllDeviceKeys().join('|');
           if (previousKeys !== JSON.stringify(this.getAllDeviceKeys())) {
             this.selectionActionGeneration++;
-            this.refreshSelectedGroupCounts();
           }
           if ((!wasReady || previousKeys !== JSON.stringify(this.getAllDeviceKeys())) &&
             this.isSearchPreviewVisible()) this.scheduleSearch();
@@ -4272,6 +4278,9 @@ export struct NotifyView {
             total += count;
           });
           this.totalCachedCount = total;
+          // 列表完整交付后才补查已选计数；旧版本刷新不能替新版本发起查询。
+          // 计数查询独立于列表门禁，失败不撤销已成功的列表快照。
+          if (revision === this.syncRevision) this.refreshSelectedGroupCounts();
           if (!grouped) {
             // 若加载更多与刷新重叠，下一轮以较深的分页限额重新读取，防止旧快照覆盖新页。
             if (this.flatLoadedLimit > requestedFlatLimit) {

@@ -20,28 +20,36 @@ function method(name, optional = false) {
 /** 可控 resolve/reject 让新旧查询以任意顺序完成。 */
 function fixture() {
   const pending = [];
+  const listState = { totals: new Map([['history', 2]]), messages: [], failed: false, hold: null };
   const names = ['refreshSelectedGroupCounts', 'onSelectedIdsChanged', 'onIsEditingChanged',
-    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts'];
+    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts', 'refreshVisibleAfterSyncPage', 'presentListReadFailure'];
   const code = `class Harness { ${names.map(name => method(name)).join('\n')}
     ${method('invalidateSelectedGroupCounts', true)} }; exports.Harness = Harness;`;
   const module = { exports: {}, MessageCacheStore: { getSelectedGroupCounts: (keys, ids) =>
-    new Promise((resolve, reject) => { pending.push({ keys, ids, resolve, reject }); }) },
+    new Promise((resolve, reject) => { pending.push({ keys, ids, resolve, reject }); }),
+      getAllGroupTotals: async () => { if (listState.hold) await listState.hold; return listState.failed ? null : listState.totals; },
+      loadAllFlatLatest: async () => listState.messages,
+      loadAllGroupedLatest: async () => { if (listState.hold) await listState.hold; return listState.failed ? null : listState; } },
     hilog: { warn() {} }, DOMAIN: 0, TAG: 'test', display: { off() {} },
     AppStorage: { setOrCreate() {} }, KEY_NOTIFY_SEARCH_BACK_ACTIVE: 'search', HoldingHandService: { stop() {} },
-    clearTimeout() {} };
+    clearTimeout() {}, showToast() {}, $r: name => name, compareNotifyOrder: () => 0 };
   vm.runInNewContext(ts.transpileModule(code, { compilerOptions: {
     target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
   } }).outputText, module);
   const view = new module.exports.Harness();
   Object.assign(view, { selectedIds: ['test-id-1'], selectedGroupCounts: new Map([['previous', 1]]),
     selectedGroupCountGeneration: 0, selectionActionGeneration: 0, selectionRequestSequence: 0,
-    selectedGroupCountsKnown: false, selectedGroupCountIds: '', selectedGroupCountKeys: '', holdingHandViewMounted: true, isEditing: true,
+    selectedGroupCountsKnown: false, selectedGroupCountIds: '', selectedGroupCountKeys: '',
+    selectedGroupCountRevision: -1, syncRevision: 1, displayedSyncRevision: -1,
+    viewAll: false, groupEnabled: false, pageRefreshInFlight: false, pageRefreshPending: false,
+    flatLoadedLimit: 500, totalCachedCount: 0, messages: [], groupTotals: new Map(),
+    listReadFailed: false, getUIContext: () => ({}), resourceText: value => value, holdingHandViewMounted: true, isEditing: true,
     indexPageVisible: true, homeTabIndex: 0, keys: ['test-source'], loadSeq: 0,
     getVisibleHistoryKeys() { return this.keys; }, updateHoldingHandSubscription() {}, onSyncRevisionChanged() {},
     cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},
     stopSearchScrollSampling() {}, searchSeq: 0, searchBackTimer: -1, searchTimer: -1,
     groupSwitchTimer: -1, scrollToBottomTimer: -1 });
-  return { view, pending, run: () => view.refreshSelectedGroupCounts() };
+  return { view, pending, listState, run: () => view.refreshSelectedGroupCounts() };
 }
 
 test('旧计数后返回时不能覆盖较新选择的结果', async () => {
@@ -309,3 +317,102 @@ test('中英文未知计数文案均仅接受总数参数，资源名无重复',
     assert.equal(strings.find(item => item.name === 'ntf_selected_progress_unknown').value, value);
   }
 });
+
+
+/** 让 fire-and-forget 的实际计数方法完成其 Promise 微任务，不等待设备计时器。 */
+async function settleCount() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+for (const grouped of [false, true]) {
+  test(`${grouped ? '分组' : '平铺'}同步刷新成功后，即使来源和选择不变也重查已选计数`, async () => {
+    const f = fixture(); f.view.groupEnabled = grouped;
+    const first = f.run();
+    f.pending[0].resolve(new Map([['history', 2]])); await first;
+    f.view.syncRevision++;
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+    f.listState.totals = new Map([['history', 1]]);
+    await f.view.refreshVisibleAfterSyncPage(0);
+    assert.equal(f.pending.length, 2);
+    assert.equal(f.view.totalCachedCount, 1);
+    f.pending[1].resolve(new Map([['history', 1]])); await settleCount();
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+    assert.deepEqual([...f.view.selectedGroupCounts], [['history', 1]]);
+    assert.deepEqual(f.view.selectedIds, ['test-id-1']);
+  });
+}
+
+test('计数读取期间同步版本变化，旧结果不能成为新版本有效值', async () => {
+  const f = fixture();
+  const old = f.run();
+  f.view.syncRevision++;
+  f.pending[0].resolve(new Map([['history', 2]])); await old;
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+  await f.view.refreshVisibleAfterSyncPage(0);
+  f.pending[1].resolve(new Map([['history', 1]])); await settleCount();
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+  assert.deepEqual([...f.view.selectedGroupCounts], [['history', 1]]);
+});
+
+for (const failure of ['null', 'throw']) {
+  test(`新版本计数 ${failure} 不沿用旧版本，下一次成功刷新可恢复`, async () => {
+    const f = fixture();
+    const first = f.run(); f.pending[0].resolve(new Map([['history', 2]])); await first;
+    f.view.syncRevision++;
+    await f.view.refreshVisibleAfterSyncPage(0);
+    assert.equal(f.pending.length, 2);
+    if (failure === 'null') f.pending[1].resolve(null);
+    else f.pending[1].reject(new Error('test-version-query'));
+    await settleCount();
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+    assert.equal(f.view.selectedGroupCounts.size, 0);
+    await f.view.refreshVisibleAfterSyncPage(0);
+    f.pending[2].resolve(new Map()); await settleCount();
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+    assert.equal(f.view.selectedGroupCounts.size, 0);
+  });
+}
+
+test('列表读取失败不发计数补查、不把旧版本计数重新标为已知，重试成功再查询', async () => {
+  const f = fixture();
+  const first = f.run(); f.pending[0].resolve(new Map([['history', 2]])); await first;
+  f.view.syncRevision++; f.listState.failed = true;
+  await f.view.refreshVisibleAfterSyncPage(0);
+  assert.equal(f.pending.length, 1);
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+  f.listState.failed = false;
+  await f.view.refreshVisibleAfterSyncPage(0);
+  assert.equal(f.pending.length, 2);
+  f.pending[1].resolve(new Map([['history', 1]])); await settleCount();
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+});
+
+test('旧列表快照在新同步版本发布后完成时，不为新版本发起计数查询', async () => {
+  const f = fixture(); let release;
+  // grouped 路径在读取前已固定 revision，查询等待期间发布新版本。
+  f.view.groupEnabled = true;
+  f.listState.hold = new Promise(resolve => { release = resolve; });
+  const old = f.view.refreshVisibleAfterSyncPage(0);
+  f.view.syncRevision++;
+  release(); await old;
+  assert.equal(f.pending.length, 0);
+  f.listState.hold = null;
+  await f.view.refreshVisibleAfterSyncPage(0);
+  assert.equal(f.pending.length, 1);
+  f.pending[0].resolve(new Map()); await settleCount();
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+});
+
+for (const inactive of ['editing', 'page', 'tab', 'mounted', 'selection']) {
+  test(`列表刷新成功但 ${inactive} 不活跃时不执行已选计数 SQL`, async () => {
+    const f = fixture();
+    if (inactive === 'editing') f.view.isEditing = false;
+    if (inactive === 'page') f.view.indexPageVisible = false;
+    if (inactive === 'tab') f.view.homeTabIndex = 1;
+    if (inactive === 'mounted') f.view.holdingHandViewMounted = false;
+    if (inactive === 'selection') f.view.selectedIds = [];
+    await f.view.refreshVisibleAfterSyncPage(0);
+    assert.equal(f.pending.length, 0);
+  });
+}
