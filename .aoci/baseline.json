@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-03T00:42:18Z",
+  "updated_at": "2026-12-03T02:26:53Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "773cd52e2e340d0d1a9e1ee01a2aa5452db0b40498b6454a04a389a71faaee7a",
-      "size": 11931,
-      "normalized_sha256": "773cd52e2e340d0d1a9e1ee01a2aa5452db0b40498b6454a04a389a71faaee7a"
+      "sha256": "9fb7b51993270e7a37f1deb512262680751873d7fe799a650d112c6f19364fb2",
+      "size": 14019,
+      "normalized_sha256": "9fb7b51993270e7a37f1deb512262680751873d7fe799a650d112c6f19364fb2"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "5496964196dfa1f0e1e61081aaf9ae74aef494d8d61e0f5075b744e9ae5a8b86",
-      "size": 69431,
-      "normalized_sha256": "5496964196dfa1f0e1e61081aaf9ae74aef494d8d61e0f5075b744e9ae5a8b86"
+      "sha256": "a0d71c2767eb4d2338c0eeea0f1ddde148d126cb5fb696e9e794d864b8981073",
+      "size": 69873,
+      "normalized_sha256": "a0d71c2767eb4d2338c0eeea0f1ddde148d126cb5fb696e9e794d864b8981073"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -824,9 +824,9 @@
     },
     "entry/src/main/ets/services/MessageCacheStore.ets": {
       "role": "index",
-      "sha256": "523cc57f5a1bc89691f119882ff9725d8c273d3418505ee55cec81347e611887",
-      "size": 61536,
-      "normalized_sha256": "523cc57f5a1bc89691f119882ff9725d8c273d3418505ee55cec81347e611887"
+      "sha256": "839dc41d67b748aac53cffeab5180cb9f51acfd14bee15e272d2c55a1e2a3076",
+      "size": 63051,
+      "normalized_sha256": "839dc41d67b748aac53cffeab5180cb9f51acfd14bee15e272d2c55a1e2a3076"
     },
     "entry/src/main/ets/services/MessageCryptoService.ets": {
       "role": "index",
@@ -842,9 +842,9 @@
     },
     "entry/src/main/ets/services/NotifyExportService.ets": {
       "role": "index",
-      "sha256": "ba1cad02fb1a1a464c925dfadd36bc0c1e5ab0abbd3da1a5af5dee22dcff04aa",
-      "size": 11106,
-      "normalized_sha256": "ba1cad02fb1a1a464c925dfadd36bc0c1e5ab0abbd3da1a5af5dee22dcff04aa"
+      "sha256": "24a065f0bf8172fe1a360235201ee8f3e0763d476edf3c808578f9250c70213e",
+      "size": 11124,
+      "normalized_sha256": "24a065f0bf8172fe1a360235201ee8f3e0763d476edf3c808578f9250c70213e"
     },
     "entry/src/main/ets/services/NotifyMessageService.ets": {
       "role": "index",
@@ -920,9 +920,9 @@
     },
     "entry/src/main/ets/views/NotifyView.ets": {
       "role": "index",
-      "sha256": "0ba09213a2dcf8d9ec0e08eb1af514f5271c7e74cc54a3f817daf56ad7a026be",
-      "size": 190293,
-      "normalized_sha256": "0ba09213a2dcf8d9ec0e08eb1af514f5271c7e74cc54a3f817daf56ad7a026be"
+      "sha256": "70a3c15b259a36ef7f19529ba0443f29b344c46b404bdf9576800f407134d80d",
+      "size": 194229,
+      "normalized_sha256": "70a3c15b259a36ef7f19529ba0443f29b344c46b404bdf9576800f407134d80d"
     },
     "entry/src/main/ets/views/ServerView.ets": {
       "role": "index",
@@ -1799,6 +1799,12 @@
       "size": 7219,
       "normalized_sha256": "6254ac2ed2112807203abb5409e3c53354649b2e7b709c8eb3e7d2e20267288b"
     },
+    "scripts/notify-history-scope.test.cjs": {
+      "role": "index",
+      "sha256": "7926a21e8e37978056d9f85fcfb6c52092e6912b9ec2276c648ea8ab94827b06",
+      "size": 15983,
+      "normalized_sha256": "7926a21e8e37978056d9f85fcfb6c52092e6912b9ec2276c648ea8ab94827b06"
+    },
     "scripts/package-local-docs.cjs": {
       "role": "index",
       "sha256": "5905fae7caee4b6cbe7fa30a1c7d424163070839dfa183033684312b93dba248",
@@ -1831,9 +1837,9 @@
     },
     "scripts/selected-export.test.cjs": {
       "role": "index",
-      "sha256": "0b3fe864a9668f3a86a3d35a9397f4448706e04afe2b3197d89792b4f9de8e87",
-      "size": 9470,
-      "normalized_sha256": "0b3fe864a9668f3a86a3d35a9397f4448706e04afe2b3197d89792b4f9de8e87"
+      "sha256": "cf7de33ab1353447a37e4402f4e70ea80279efeccec4311510ee88b2831719fd",
+      "size": 9563,
+      "normalized_sha256": "cf7de33ab1353447a37e4402f4e70ea80279efeccec4311510ee88b2831719fd"
     },
     "scripts/selected-group-query.test.cjs": {
       "role": "index",

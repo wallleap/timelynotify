@@ -282,6 +282,12 @@ export struct NotifyView {
   private requestedHoldingLeft: boolean = false;
   private onChange: ((list: ServerEntry[], curId: string) => void) | null = null;
   private loadSeq: number = 0;
+  // 最近一次完整读出的本地来源；配置删除或失效不移除数据库中的历史归属。
+  private storedHistoryKeys: string[] = [];
+  // 首次完整范围交付前，搜索等待同一读取链，不把配置来源当作完整历史。
+  private historyScopeReady: boolean = false;
+  // 来源读取失败保留已交付范围并提示，不用不完整配置列表伪装成全部通知。
+  private historyScopeReadFailed: boolean = false;
   // 刷新时保持已浏览的平铺历史深度，避免同步新消息后把旧页截掉。
   private flatLoadedLimit: number = FLAT_PAGE_SIZE;
   private loadQueued: boolean = false;
@@ -948,6 +954,18 @@ export struct NotifyView {
   }
 
   private async fetchSearchPage(seq: number, before: NotifyMessage | null): Promise<void> {
+    if (seq !== this.searchSeq || !this.searchActive) return;
+    // 本地来源读取失败后的搜索重试先补读范围，不能悄悄检索一个缩小的子集。
+    if (this.viewAll && (!this.historyScopeReady || this.historyScopeReadFailed)) {
+      await this.refreshVisibleAfterSyncPage(this.loadSeq);
+      if (seq !== this.searchSeq || !this.searchActive) return;
+      if (this.historyScopeReadFailed) {
+        this.applySearchPage(null, before, SEARCH_PAGE_SIZE);
+        return;
+      }
+      // 已有刷新在途时由其首次范围交付重新调度搜索，继续保持加载态。
+      if (!this.historyScopeReady) return;
+    }
     const keys: string[] = this.getVisibleHistoryKeys();
     const query: string = this.searchQuery.trim();
     // 空词沿用普通平铺每页 500 条；多读一条判断是否还有下一页，不修改分组快照。
@@ -3168,7 +3186,8 @@ export struct NotifyView {
   }
 
   private needGuideToConfig(): boolean {
-    return !this.loading && !this.hasClientToken && this.errorMsg.length > 0;
+    return !this.loading && !this.hasClientToken && this.errorMsg.length > 0 &&
+      !(this.viewAll && this.historyScopeReadFailed);
   }
 
   // ====== 多选模式控制 ======
@@ -3310,6 +3329,10 @@ export struct NotifyView {
   }
 
   private updateSyncErrorPresentation(): void {
+    if (this.viewAll && this.historyScopeReadFailed) {
+      this.errorMsg = this.resourceText($r('app.string.notify_load_failed'));
+      return;
+    }
     this.syncErrors = NotifySyncService.getInstance().getErrors();
     if (!this.viewAll) {
       const current: ServerEntry | null = ServerManager.getInstance().getCurrentServer();
@@ -3617,6 +3640,7 @@ export struct NotifyView {
   private canApplySelectionAction(generation: number, allGeneration: number, keys: string[]): boolean {
     return generation === this.selectionActionGeneration && allGeneration === this.selectionAllGeneration &&
       this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0 && this.isEditing &&
+      !(this.viewAll && (!this.historyScopeReady || this.historyScopeReadFailed)) &&
       keys.length > 0 && JSON.stringify(keys) === JSON.stringify(this.getVisibleHistoryKeys());
   }
 
@@ -3686,6 +3710,11 @@ export struct NotifyView {
   private async deleteManualIdsWhileSyncPaused(ids: string[] | null,
     groupKey: string | null): Promise<ManualDeleteResult> {
     const result: ManualDeleteResult = { deletedIds: [], remoteFailed: 0, localFailed: false };
+    // 全部/整组删除必须基于完整范围；读取失败时不能把部分清理报告为全部成功。
+    if (ids === null && this.viewAll && (!this.historyScopeReady || this.historyScopeReadFailed)) {
+      result.localFailed = true;
+      return result;
+    }
     const targetIds: string[] = ids ?? (groupKey === null
       ? await MessageCacheStore.getAllIdentities(this.getVisibleHistoryKeys())
       : await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), groupKey));
@@ -3874,7 +3903,7 @@ export struct NotifyView {
     }
   }
 
-  /** 获取所有已注册（有 deviceKey）的服务器列表，用于"全部"视图模式同步与查询 */
+  /** 获取当前有 deviceKey 的配置服务，仅用于推送定位及远端同步候选。 */
   private getAllRegisteredServers(): ServerEntry[] {
     const list: ServerEntry[] = ServerManager.getInstance().getList();
     const result: ServerEntry[] = [];
@@ -3886,10 +3915,10 @@ export struct NotifyView {
     return result;
   }
 
-  /** 获取所有已注册服务器的 deviceKey 列表 */
+  /** 全部本地来源并入配置历史；没有当前 Key 的服务也可拥有旧通知。 */
   private getAllDeviceKeys(): string[] {
-    const servers: ServerEntry[] = this.getAllRegisteredServers();
-    const keys: string[] = [];
+    const servers: ServerEntry[] = ServerManager.getInstance().getList();
+    const keys: string[] = [...this.storedHistoryKeys];
     for (let i = 0; i < servers.length; i++) {
       const owned: string[] = ServerManager.getInstance().getHistoryKeysForServer(servers[i]);
       for (let j = 0; j < owned.length; j++) {
@@ -3904,7 +3933,8 @@ export struct NotifyView {
         keys.push(unknown[i]);
       }
     }
-    return keys;
+    // 稳定顺序使范围快照不受 SQLite/配置枚举顺序影响。
+    return Array.from(new Set<string>(keys)).sort();
   }
 
   /** 多服务逐页提交后合并列表查询；代际变化时不把旧服务结果写回当前页面。 */
@@ -3921,13 +3951,53 @@ export struct NotifyView {
         if (expectedSeq >= 0 && expectedSeq !== seq) {
           return;
         }
+        if (this.viewAll) {
+          const storedKeys: string[] | null = await MessageCacheStore.getStoredSourceKeys();
+          // 切换范围或离页后，不交付旧查询；已有排队刷新由原门禁接手。
+          if (seq !== this.loadSeq) {
+            if (this.pageRefreshPending) {
+              expectedSeq = -1;
+              continue;
+            }
+            return;
+          }
+          if (storedKeys === null) {
+            if (!this.historyScopeReadFailed && this.messages.length > 0) {
+              showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+            }
+            this.historyScopeReadFailed = true;
+            this.errorMsg = this.resourceText($r('app.string.notify_load_failed'));
+            if (this.isSearchPreviewVisible()) {
+              this.searchSeq++;
+              this.pendingSearchEntryPage = null;
+              this.searchEntryPreview = false;
+              this.searchLoading = false;
+              this.searchError = true;
+            }
+            return;
+          }
+          const previousKeys: string = JSON.stringify(this.getAllDeviceKeys());
+          const wasReady: boolean = this.historyScopeReady;
+          if (this.historyScopeReadFailed) this.errorMsg = '';
+          this.historyScopeReadFailed = false;
+          this.historyScopeReady = true;
+          this.storedHistoryKeys = storedKeys;
+          this.visibleDeviceKeys = this.getAllDeviceKeys().join('|');
+          if (previousKeys !== JSON.stringify(this.getAllDeviceKeys())) {
+            this.selectionActionGeneration++;
+            this.refreshSelectedGroupCounts();
+          }
+          if ((!wasReady || previousKeys !== JSON.stringify(this.getAllDeviceKeys())) &&
+            this.isSearchPreviewVisible()) this.scheduleSearch();
+        }
         const keys: string[] = this.getVisibleHistoryKeys();
         const grouped: boolean = this.groupEnabled;
         const revision: number = this.syncRevision;
         // 删除成功后复用已加载的其余通知；并发刷新要求重查时，下一轮恢复完整查询。
         const deleted: Set<string> = new Set<string>(deletedIds ?? []);
         const retained: NotifyMessage[] | null = deletedIds === null || this.displayedSyncRevision !== revision ? null :
-          this.messages.filter((message: NotifyMessage) => !deleted.has(notifyIdentity(message)));
+          this.messages.filter((message: NotifyMessage) => !deleted.has(notifyIdentity(message)) &&
+            keys.indexOf(message.deviceKey) >= 0 && !message.isExpired());
         deletedIds = null;
         let totals: Map<string, number>;
         let messages: NotifyMessage[];
@@ -4025,6 +4095,8 @@ export struct NotifyView {
         } else if (seq === this.loadSeq && grouped !== this.groupEnabled) {
           this.pageRefreshPending = true;
         }
+        // 新范围在旧查询期间排队时继续处理最新代次，不能让旧 expectedSeq 吃掉补读。
+        if (seq !== this.loadSeq && this.pageRefreshPending) expectedSeq = -1;
       } while (this.pageRefreshPending);
     } finally {
       this.pageRefreshInFlight = false;

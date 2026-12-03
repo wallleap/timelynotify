@@ -97,6 +97,21 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
   node --test scripts/server-view-mode.test.cjs scripts/server-switch-dialog.test.cjs
 ```
 
+## 全部通知的本地历史范围
+
+“全部通知”从本地数据库发现所有仍有未过期消息的来源，并合并配置中保留的历史键与来源不明的旧键。服务离线、鉴权失效、被删除或当前没有 deviceKey，都不隐藏已经保存的通知。单服务视图仍按原服务的历史归属筛选；旧来源不会自动成为远端同步或注册目标。
+
+平铺与分组分页、关键词搜索、计数、全选、组选及选中导出使用同一范围，查询时过滤过期通知；“清空全部”及整组删除也包含已删除服务的本地历史，保留现有危险操作确认。删除仍按来源与消息 ID 定位；旧实例或不存在的服务仅清本地，不猜测远端地址。选中导出不再以当前服务注册成功为前提，使用通知自己的来源，避免读取 Key 时触发网络注册；文件完成校验规则不变。
+
+来源读取失败返回 `null`，不把部分来源当作完整范围；页面保留上一份列表和来源快照并提示失败，搜索可重试，范围未就绪或读取失败时不执行全选、组选及全部／整组删除。明确选择的单条仍可按复合身份处理。首次来源读取完成前搜索等待；读取期间切换服务、离页或有新刷新排队时，旧结果不能覆盖新范围。没有迁移、重写历史数据或修改数据库结构。
+
+`scripts/notify-history-scope.test.cjs` 在独立内存 SQLite 上执行真实建表、模型及来源/列表查询，并提取页面刷新、搜索、选择和删除方法。覆盖删除服务、无 Key、旧实例、未知来源、跨来源同 ID、过期过滤、分页、失败重试、读取期间切换及本地清空；同时验证远端候选仍只取现有配置。所有数据虚构，不打开应用数据库，不替代 HarmonyOS RDB 真机耗时或 ArkUI 视觉验证。
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/notify-history-scope.test.cjs scripts/selected-export.test.cjs
+```
+
 ## 防止测试自身误判的回归
 
 `scripts/crypto-instrument.test.cjs` 转译并执行设备测试源码，用 Node 密码实现检查固定向量及断言流程，并注入能力缺失、解密环境错误、无关 IV 错误和错误接受篡改标签的情况。它验证这些故障会让用例失败，不代表 Harmony 原生密码测试已执行。

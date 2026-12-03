@@ -1,0 +1,274 @@
+/* 在独立内存 SQLite 执行真实来源/列表查询，页面仅提取控制方法，不访问应用数据。 */
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { DatabaseSync } = require('node:sqlite');
+const ts = require(process.env.TYPESCRIPT_PATH || 'typescript');
+const root = path.join(__dirname, '../entry/src/main/ets');
+
+/** 实际 ArkTS 转译后执行，系统 Context 和存储由隔离替身提供。 */
+function evaluate(source, mocks = {}, globals = {}) {
+  const context = { exports: {}, $r: id => ({ id }), ...globals, require: name => {
+    assert.ok(name in mocks, `缺少替身 ${name}`); return mocks[name];
+  } };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+  } }).outputText, context);
+  return context.exports;
+}
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+
+/** 所有来源和通知均虚构；复用实际建表、模型和查询，仅 ResultSet 作适配。 */
+function fixture(t) {
+  const app = { AppContextStore: { getInstance: () => ({ getContext: () => null }) } };
+  const identity = evaluate(read('utils/NotifyIdentity.ets'));
+  const model = evaluate(read('model/NotifyMessage.ets'), { '../common/AppContextStore': app });
+  const log = { info() {}, warn() {}, error() {} };
+  const cache = evaluate(read('services/MessageCacheStore.ets') + '\nexport { SQL_CREATE_MSG };', {
+    '@kit.ArkData': {}, '@kit.PerformanceAnalysisKit': { hilog: log }, '../common/AppContextStore': app,
+    '../common/Constant': { DOMAIN: 0 }, '../model/NotifyMessage': model, '../utils/NotifyIdentity': identity
+  });
+  const db = new DatabaseSync(':memory:'); db.exec(cache.SQL_CREATE_MSG); t.after(() => db.close());
+  const state = { closed: 0, queries: [], fail: '', unavailable: false, sourceHold: null, notices: [],
+    searchSchedules: 0, countRefreshes: 0 };
+  cache.MessageCacheStore.getStore = async () => state.unavailable ? null : {
+    querySql: async (sql, args = []) => {
+      state.queries.push(sql);
+      const isSource = sql.startsWith('SELECT DISTINCT device_key');
+      if (isSource && state.sourceHold) await state.sourceHold;
+      const failure = isSource ? state.fail : '';
+      if (failure === 'query') throw new Error('query fixture');
+      const rows = db.prepare(sql).all(...args); let index = 0;
+      return {
+        goToFirstRow: () => { if (failure === 'first') throw new Error('first fixture'); return rows.length > 0; },
+        goToNextRow: () => { if (failure === 'next') throw new Error('next fixture'); return ++index < rows.length; },
+        getColumnIndex: name => name,
+        getString: name => { if (failure === 'field') throw new Error('field fixture'); return rows[index][name]; },
+        getLong: name => rows[index][name],
+        close: () => { state.closed++; if (failure === 'close') throw new Error('close fixture'); }
+      };
+    },
+    createTransaction: async () => {
+      db.exec('BEGIN'); return { execute: async (sql, args) => db.prepare(sql).run(...args),
+        commit: async () => db.exec('COMMIT'), rollback: async () => db.exec('ROLLBACK') };
+    }
+  };
+  const manager = {
+    servers: [{ id: 'active', deviceKey: 'current', instanceId: 'active-instance', historyKeys: ['active', 'old-instance'] },
+      { id: 'no-key', deviceKey: '', instanceId: '', historyKeys: ['no-key-history'] }],
+    current: 0, getList() { return this.servers.slice(); }, getCurrentServer() { return this.servers[this.current]; },
+    getHistoryKeysForServer: server => server.historyKeys.slice(), getLegacyUnknownKeys: () => ['unknown']
+  };
+  const viewSource = read('views/NotifyView.ets');
+  const names = ['getAllDeviceKeys', 'getAllRegisteredServers', 'getCurrentHistoryKeys', 'getVisibleHistoryKeys',
+    'refreshVisibleAfterSyncPage', 'fetchSearchPage', 'applySearchPage', 'parseDeletePairs',
+    'deleteManualIdsWhileSyncPaused', 'updateSyncErrorPresentation', 'needGuideToConfig',
+    'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection'];
+  const methods = names.map(name => {
+    const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
+      viewSource.indexOf(`  private async ${name}(`);
+    assert.ok(start >= 0, name);
+    return viewSource.slice(start, viewSource.indexOf('\n  }', start) + 4);
+  }).join('\n');
+  const { View } = evaluate(`class View { ${methods} }; exports.View=View;`, {}, {
+    MessageCacheStore: cache.MessageCacheStore, ServerManager: { getInstance: () => manager },
+    ...identity, showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
+    FLAT_PAGE_SIZE: 500, hilog: log, DOMAIN: 0, TAG: 'test',
+    NotifySyncService: { getInstance: () => ({ getErrors: () => new Map() }) },
+    NotifyMessageService: { getInstance: () => { throw new Error('不得触发网络'); } }
+  });
+  const view = new View(); Object.assign(view, {
+    viewAll: true, storedHistoryKeys: [], historyScopeReady: false, historyScopeReadFailed: false,
+    loadSeq: 1, pageRefreshInFlight: false, pageRefreshPending: false, flatLoadedLimit: 2,
+    syncRevision: 1, displayedSyncRevision: -1, groupEnabled: false, messages: [], groupTotals: new Map(),
+    selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
+    selectionGroupRequests: new Map(), selectedIds: [], isEditing: true,
+    holdingHandViewMounted: true, indexPageVisible: true, homeTabIndex: 0,
+    searchActive: false, searchSeq: 1, searchQuery: 'history',
+    searchResults: [], searchEntryPreview: false, searchTransitioning: false,
+    totalCachedCount: 0, errorMsg: '', hasClientToken: false,
+    getUIContext: () => ({}), resourceText: res => res.id,
+    isSearchPreviewVisible() { return this.searchActive; },
+    refreshSelectedGroupCounts: () => { state.countRefreshes++; },
+    scheduleSearch() { state.searchSchedules++; this.searchSeq++; }, finishSearchAutoScroll() {}
+  });
+  const insert = db.prepare('INSERT INTO notify_message (device_key,id,timestamp,title,body,group_key,expires_at) VALUES(?,?,?,?,?,?,?)');
+  return { db, state, manager, view, model: model.NotifyMessage, cache: cache.MessageCacheStore,
+    add: (key, id, timestamp = id, expires = 0, group = 'g') =>
+      insert.run(key, id, timestamp, 'history', 'fictional body', group, expires) };
+}
+
+test('本地来源不依赖配置或注册：涵盖删除、无当前Key、旧实例和未知来源，排除仅过期来源', async t => {
+  const f = fixture(t);
+  for (const key of ['active', 'deleted', 'no-key-history', 'old-instance', 'unknown']) f.add(key, 1);
+  f.add('deleted', 2); f.add('expired-only', 1, 1, 1);
+  assert.deepEqual(Array.from(await f.cache.getStoredSourceKeys()),
+    ['active', 'deleted', 'no-key-history', 'old-instance', 'unknown']);
+  await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.totalCachedCount, 6);
+  assert.ok(f.view.getVisibleHistoryKeys().includes('deleted'));
+  // 远端候选仍只取现有且有 Key 的服务，不把旧本地历史当作连接目标。
+  assert.deepEqual(Array.from(f.view.getAllRegisteredServers(), s => s.id), ['active']);
+  f.manager.servers = f.manager.servers.filter(s => s.id !== 'active'); f.manager.current = 0;
+  await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.totalCachedCount, 6);
+  f.view.viewAll = false;
+  assert.deepEqual(Array.from(f.view.getVisibleHistoryKeys()), ['no-key-history']);
+  await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.totalCachedCount, 1);
+});
+
+test('全部范围的平铺/分组分页、搜索、计数、组选、全选及导出查询覆盖相同未过期历史', async t => {
+  const f = fixture(t);
+  for (const key of ['active', 'deleted', 'no-key-history']) {
+    f.add(key, 1, 100); f.add(key, 2, 50); f.add(key, 3, 200, 1);
+  }
+  await f.view.refreshVisibleAfterSyncPage(1);
+  const keys = f.view.getVisibleHistoryKeys();
+  const rows = Array.from(f.view.messages);
+  const older = await f.cache.loadAllFlatOlder(keys, rows[rows.length - 1], 99);
+  const all = rows.concat(Array.from(older));
+  const identities = new Set(all.map(m => JSON.stringify([m.deviceKey, m.id])));
+  assert.equal(all.length, 6); assert.equal(identities.size, 6);
+  assert.ok(all.every(m => m.id !== 3));
+  assert.deepEqual(new Set(await f.cache.getAllIdentities(keys)), identities);
+  assert.deepEqual(new Set(await f.cache.getGroupIdentities(keys, 'g')), identities);
+  await f.view.toggleAllSelection();
+  assert.deepEqual(new Set(f.view.selectedIds), identities);
+  f.view.selectedIds = [];
+  await f.view.setGroupSelection([all[0]], true);
+  assert.deepEqual(new Set(f.view.selectedIds), identities);
+  const searched = await f.cache.searchLocal(keys, 'history', null, 2);
+  const rest = await f.cache.searchLocal(keys, 'history', searched[searched.length - 1], 99);
+  assert.deepEqual(new Set([...searched, ...rest].map(m => JSON.stringify([m.deviceKey, m.id]))), identities);
+  const grouped = await f.cache.loadAllGroupedLatest(keys, 2);
+  const groupRest = await f.cache.loadAllGroupOlder(keys, 'g', grouped.messages[grouped.messages.length - 1], 99);
+  assert.equal(grouped.totals.get('g'), 6);
+  assert.deepEqual(new Set([...grouped.messages, ...groupRest].map(m => JSON.stringify([m.deviceKey, m.id]))), identities);
+  assert.equal((await f.cache.getSelectedGroupCounts(keys, [...identities])).get('g'), 6);
+  const exported = [];
+  for (const key of keys) exported.push(...await f.cache.loadAllForExport(key));
+  assert.deepEqual(new Set(exported.map(m => JSON.stringify([m.deviceKey, m.id]))), identities);
+});
+
+for (const fail of ['query', 'first', 'field', 'next', 'close']) {
+  test(`来源读取 ${fail} 失败返回 null、释放结果集、保留页面快照并可重试`, async t => {
+    const f = fixture(t); f.add('deleted', 1);
+    await f.view.refreshVisibleAfterSyncPage(1);
+    const before = f.view.messages; const scope = f.view.getVisibleHistoryKeys();
+    f.state.fail = fail; const closed = f.state.closed;
+    assert.equal(await f.cache.getStoredSourceKeys(), null);
+    assert.equal(f.state.closed - closed, fail === 'query' ? 0 : 1);
+    f.view.searchActive = true;
+    await f.view.refreshVisibleAfterSyncPage(1);
+    assert.equal(f.view.messages, before);
+    assert.deepEqual(f.view.getVisibleHistoryKeys(), scope);
+    assert.equal(f.view.searchError, true); assert.equal(f.view.searchLoading, false);
+    f.view.updateSyncErrorPresentation();
+    assert.equal(f.view.errorMsg, 'app.string.notify_load_failed');
+    assert.equal(f.view.needGuideToConfig(), false);
+    f.state.fail = '';
+    await f.view.fetchSearchPage(f.view.searchSeq, null);
+    assert.equal(f.view.historyScopeReadFailed, false);
+    assert.equal(f.view.searchError, false);
+    assert.equal(f.view.searchResults.length, 1);
+  });
+}
+
+test('数据库不可用不假装空库；真正空库交付空列表', async t => {
+  const f = fixture(t); f.state.unavailable = true;
+  assert.equal(await f.cache.getStoredSourceKeys(), null);
+  f.state.unavailable = false;
+  assert.equal((await f.cache.getStoredSourceKeys()).length, 0);
+});
+
+test('首次来源失败不交付配置子集，搜索重试恢复后由新代次读取完整历史', async t => {
+  const f = fixture(t); f.add('deleted', 1); f.state.fail = 'query';
+  f.view.searchActive = true;
+  await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.historyScopeReady, false);
+  assert.equal(f.view.messages.length, 0);
+  assert.equal(f.view.searchError, true);
+  f.state.fail = '';
+  await f.view.fetchSearchPage(f.view.searchSeq, null);
+  assert.equal(f.view.historyScopeReady, true);
+  await f.view.fetchSearchPage(f.view.searchSeq, null);
+  assert.equal(f.view.searchError, false);
+  assert.equal(f.view.searchResults[0].deviceKey, 'deleted');
+});
+
+test('全部来源不完整时拒绝整组/全部删除，保留数据库；明确单条仍可按复合身份删除', async t => {
+  const f = fixture(t); f.add('deleted', 1); f.add('active', 1);
+  for (const group of [null, 'g']) {
+    const result = await f.view.deleteManualIdsWhileSyncPaused(null, group);
+    assert.equal(result.localFailed, true);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+  }
+  const result = await f.view.deleteManualIdsWhileSyncPaused(['["deleted",1]'], null);
+  assert.equal(result.localFailed, false);
+  assert.deepEqual(Array.from(result.deletedIds), ['["deleted",1]']);
+  assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, 'active');
+});
+
+test('来源读取失败后批量选择不假装完成全选或组选', async t => {
+  const f = fixture(t); f.add('deleted', 1);
+  await f.view.refreshVisibleAfterSyncPage(1);
+  f.view.historyScopeReadFailed = true;
+  await f.view.toggleAllSelection();
+  await f.view.setGroupSelection(f.view.messages, true);
+  assert.equal(f.view.selectedIds.length, 0);
+});
+
+test('首次来源在途时搜索等待，完整范围交付后重查而不使用配置子集', async t => {
+  const f = fixture(t); f.add('deleted', 1); let release;
+  f.state.sourceHold = new Promise(resolve => { release = resolve; });
+  const pending = f.view.refreshVisibleAfterSyncPage(1);
+  f.view.searchActive = true; f.view.searchLoading = true;
+  await f.view.fetchSearchPage(1, null);
+  assert.equal(f.view.searchLoading, true);
+  assert.ok(!f.state.queries.some(sql => sql.includes('LIKE')));
+  release(); await pending;
+  assert.equal(f.state.searchSchedules, 1);
+  assert.equal(f.view.historyScopeReady, true);
+  await f.view.fetchSearchPage(f.view.searchSeq, null);
+  assert.equal(f.view.searchResults[0].deviceKey, 'deleted');
+});
+
+test('来源读取期间切到单服务并排队刷新，旧范围不回写且新范围仍能补读', async t => {
+  const f = fixture(t); f.add('deleted', 1); f.add('no-key-history', 2); let release;
+  f.state.sourceHold = new Promise(resolve => { release = resolve; });
+  const old = f.view.refreshVisibleAfterSyncPage(1);
+  f.view.viewAll = false; f.manager.current = 1; f.view.loadSeq++;
+  await f.view.refreshVisibleAfterSyncPage(2);
+  release(); await old;
+  assert.deepEqual(Array.from(f.view.messages, m => m.deviceKey), ['no-key-history']);
+  assert.equal(f.view.historyScopeReady, false);
+  assert.equal(f.view.pageRefreshInFlight, false);
+});
+
+test('全部清空覆盖已删除服务的本地历史，单服务清空保留其它来源，均不调用网络', async t => {
+  const f = fixture(t); f.add('deleted', 1); f.add('no-key-history', 1); f.add('active', 1);
+  await f.view.refreshVisibleAfterSyncPage(1);
+  f.view.viewAll = false; f.manager.current = 1;
+  const single = await f.view.deleteManualIdsWhileSyncPaused(null, null);
+  assert.equal(single.localFailed, false); assert.equal(single.deletedIds.length, 1);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+  f.view.viewAll = true;
+  const all = await f.view.deleteManualIdsWhileSyncPaused(null, null);
+  assert.equal(all.localFailed, false); assert.equal(all.deletedIds.length, 2);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 0);
+});
+
+test('已删除服务的解密失败历史只清本地，不使用其它当前服务发远端请求', async t => {
+  const f = fixture(t); f.add('deleted', 1);
+  f.db.prepare('UPDATE notify_message SET encrypted=1,ciphertext=?,title=?,body=?').run(
+    'fictional-ciphertext', f.model.encryptionTitleVariants()[0], f.model.decryptionBodyVariants()[0]);
+  await f.view.refreshVisibleAfterSyncPage(1);
+  const result = await f.view.deleteManualIdsWhileSyncPaused(null, null);
+  assert.equal(result.localFailed, false);
+  assert.equal(result.remoteFailed, 0);
+  assert.equal(result.deletedIds.length, 1);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 0);
+});

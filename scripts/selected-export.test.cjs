@@ -44,7 +44,7 @@ function fixture() {
       } } },
       './ServerManager': { ServerManager: { getInstance: () => ({ ensureLoaded: async () => {
         if (state.ensureHold) await state.ensureHold;
-      }, getCurrentDeviceKey: async () => state.key }) } },
+      }, getCurrentServer: () => ({ deviceKey: state.key }) }) } },
       '../common/AppContextStore': { AppContextStore: { getInstance: () => ({ getContext: () => ({
         resourceManager: { getStringSync: id => id }
       }) }) } }, '../common/Constant': { DOMAIN: 0 }
@@ -153,10 +153,11 @@ test('跨来源同 ID 分别传递，保留原来源顺序和读取失败中止�
   assert.deepEqual(JSON.parse(f.state.savedText).map(m => m.extras.device_key), ['b', 'a']);
 });
 
-test('未注册状态保持原有 -1 返回与页面提示，不打开保存选择器', async () => {
+test('当前服务无 Key 仍可导出已有来源的本地历史，不依赖注册', async () => {
   const f = fixture(); f.state.key = '';
-  assert.equal(await f.run(), -1);
+  assert.equal(await f.run(), 2);
   await f.view.exportSelectedMessages();
-  assert.equal(f.state.toasts[0].id, 'app.string.notify_device_unregistered');
-  assert.equal(f.state.saveCalls, 0);
+  assert.equal(f.state.toasts[0].id, 'app.string.notify_exported_count');
+  assert.equal(f.state.saveCalls, 2);
+  assert.deepEqual(JSON.parse(f.state.savedText).map(m => m.extras.device_key), ['a', 'b']);
 });

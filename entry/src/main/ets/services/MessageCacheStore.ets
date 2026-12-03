@@ -512,6 +512,32 @@ export class MessageCacheStore {
     }
   }
 
+  /** 全部视图按本地消息发现来源，不依赖仍有效的服务器配置；失败不能冒充空库。 */
+  static async getStoredSourceKeys(): Promise<string[] | null> {
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
+    try {
+      const rs: relationalStore.ResultSet = await db.querySql(
+        `SELECT DISTINCT device_key FROM ${TABLE_MSG} WHERE expires_at=0 OR expires_at>? ` +
+        `ORDER BY device_key ASC`, [Date.now()]);
+      const keys: string[] = [];
+      try {
+        if (rs.goToFirstRow()) {
+          const index: number = rs.getColumnIndex('device_key');
+          do {
+            keys.push(rs.getString(index));
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        rs.close();
+      }
+      return keys;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'getStoredSourceKeys 失败：%{public}s', formatError(err));
+      return null;
+    }
+  }
+
   /** 导出数据库中所有来源的未过期通知，包括当前已不在服务器列表中的历史。 */
   static async loadEveryStoredForExport(): Promise<NotifyMessage[] | null> {
     const db = await MessageCacheStore.getStore();
@@ -1051,13 +1077,15 @@ export class MessageCacheStore {
       return emptyResult;
     }
     try {
+      // 一次分组快照使用同一过期时刻，消息与计数不能在 TTL 边界采用不同条件。
+      const now: number = Date.now();
       const placeholders: string = deviceKeys.map(() => '?').join(',');
-      const args: string[] = deviceKeys.slice();
+      const args: Array<string | number> = [...deviceKeys, now];
 
       // 1) 查询所有 distinct group_key（含空串代表无分组）
       const keys: string[] = [];
       const rsKeys: relationalStore.ResultSet = await db.querySql(
-        `SELECT DISTINCT group_key FROM ${TABLE_MSG} WHERE device_key IN (${placeholders})`, args);
+        `SELECT DISTINCT group_key FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?)`, args);
       if (rsKeys.goToFirstRow()) {
         const idx: number = rsKeys.getColumnIndex('group_key');
         do {
@@ -1074,11 +1102,11 @@ export class MessageCacheStore {
       const all: NotifyMessage[] = [];
       for (let i = 0; i < keys.length; i++) {
         const gk: string = keys[i];
-        const msgArgs: Array<string | number> = deviceKeys.slice();
+        const msgArgs: Array<string | number> = [...deviceKeys, now];
         msgArgs.push(gk);
         msgArgs.push(perGroupLimit);
         const rs: relationalStore.ResultSet = await db.querySql(
-          `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND group_key=? ` +
+          `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=? ` +
           `ORDER BY timestamp DESC, id DESC, device_key DESC LIMIT ?`,
           msgArgs);
         if (rs.goToFirstRow()) {
@@ -1088,10 +1116,10 @@ export class MessageCacheStore {
         }
         rs.close();
         // 该 group_key 总数（跨所有 device_key）
-        const cntArgs: string[] = deviceKeys.slice();
+        const cntArgs: Array<string | number> = [...deviceKeys, now];
         cntArgs.push(gk);
         const rsCnt: relationalStore.ResultSet = await db.querySql(
-          `SELECT COUNT(*) AS cnt FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND group_key=?`,
+          `SELECT COUNT(*) AS cnt FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=?`,
           cntArgs);
         let cnt: number = 0;
         if (rsCnt.goToFirstRow()) {
@@ -1125,8 +1153,8 @@ export class MessageCacheStore {
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
       const sql: string =
-        `SELECT group_key, COUNT(*) AS cnt FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) GROUP BY group_key`;
-      const rs: relationalStore.ResultSet = await db.querySql(sql, deviceKeys);
+        `SELECT group_key, COUNT(*) AS cnt FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) GROUP BY group_key`;
+      const rs: relationalStore.ResultSet = await db.querySql(sql, [...deviceKeys, Date.now()]);
       if (rs.goToFirstRow()) {
         const keyIdx: number = rs.getColumnIndex('group_key');
         const cntIdx: number = rs.getColumnIndex('cnt');
@@ -1152,10 +1180,10 @@ export class MessageCacheStore {
     }
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
-      const args: Array<string | number> = deviceKeys.slice();
+      const args: Array<string | number> = [...deviceKeys, Date.now()];
       args.push(limit);
       const rs: relationalStore.ResultSet = await db.querySql(
-        `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) ` +
+        `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) ` +
         `ORDER BY timestamp DESC, id DESC, device_key DESC LIMIT ?`, args);
       const messages: NotifyMessage[] = [];
       try {
@@ -1186,11 +1214,11 @@ export class MessageCacheStore {
     }
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
-      const args: Array<string | number> = deviceKeys.slice();
+      const args: Array<string | number> = [...deviceKeys, Date.now()];
       args.push(before.timestamp, before.timestamp, before.id,
         before.timestamp, before.id, before.deviceKey, limit);
       const rs: relationalStore.ResultSet = await db.querySql(
-        `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND ` +
+        `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND ` +
         `(timestamp < ? OR (timestamp = ? AND id < ?) OR ` +
         `(timestamp = ? AND id = ? AND device_key < ?)) ` +
         `ORDER BY timestamp DESC, id DESC, device_key DESC LIMIT ?`, args);
@@ -1272,7 +1300,7 @@ export class MessageCacheStore {
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
       const rs: relationalStore.ResultSet = await db.querySql(
-        `SELECT device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders})`, deviceKeys);
+        `SELECT device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?)`, [...deviceKeys, Date.now()]);
       if (rs.goToFirstRow()) {
         const dkIdx: number = rs.getColumnIndex('device_key');
         const idIdx: number = rs.getColumnIndex('id');
@@ -1362,10 +1390,10 @@ export class MessageCacheStore {
     }
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
-      const args: string[] = deviceKeys.slice();
+      const args: Array<string | number> = [...deviceKeys, Date.now()];
       args.push(groupKey);
       const rs: relationalStore.ResultSet = await db.querySql(
-        `SELECT device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND group_key=?`, args);
+        `SELECT device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=?`, args);
       if (rs.goToFirstRow()) {
         const dkIdx: number = rs.getColumnIndex('device_key');
         const idIdx: number = rs.getColumnIndex('id');
@@ -1393,7 +1421,7 @@ export class MessageCacheStore {
     const list: NotifyMessage[] = [];
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
-      const args: Array<string | number> = deviceKeys.slice();
+      const args: Array<string | number> = [...deviceKeys, Date.now()];
       args.push(groupKey);
       args.push(before.timestamp);
       args.push(before.timestamp);
@@ -1403,7 +1431,7 @@ export class MessageCacheStore {
       args.push(before.deviceKey);
       args.push(limit);
       const sql: string =
-        `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND group_key=? AND ` +
+        `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=? AND ` +
         `(timestamp < ? OR (timestamp = ? AND id < ?) OR ` +
         `(timestamp = ? AND id = ? AND device_key < ?)) ` +
         `ORDER BY timestamp DESC, id DESC, device_key DESC LIMIT ?`;

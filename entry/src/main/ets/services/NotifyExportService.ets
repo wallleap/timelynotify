@@ -73,7 +73,7 @@ export class ExportAllResult {
 
 /** 选中通知的系统文件导出服务，保持页面只负责触发与提示。 */
 export class NotifyExportService {
-  /** 正数为成功条数，0 仅表示取消，-1 保留未注册语义；读取及文件失败拒绝，由页面提示。 */
+  /** 正数为成功条数，0 仅表示取消；本地已选历史不要求当前服务仍注册。 */
   static async exportSelected(context: common.UIAbilityContext, deviceKeys: string[], selectedIds: string[]): Promise<number> {
     // 导出固定调用时的来源和选择；初始化、查库及系统选择器等待期间不跟随页面变化。
     const keys: string[] = Array.from(new Set<string>(deviceKeys));
@@ -96,10 +96,8 @@ export class NotifyExportService {
       }
     }
     await ServerManager.getInstance().ensureLoaded();
-    const deviceKey: string = await ServerManager.getInstance().getCurrentDeviceKey(null);
-    if (!deviceKey || deviceKey.length === 0) {
-      return -1;
-    }
+    const deviceKey: string = ServerManager.getInstance().getCurrentServer()?.deviceKey ?? '';
+    // 通知自身携带原来源；当前 Key 仅作旧数据的序列化兜底，不作为导出门禁。
     // 按原来源顺序读取已选身份，覆盖未加载历史，但跳过没有选中项的来源。
     const all: NotifyMessage[] = [];
     for (let i = 0; i < keys.length; i++) {
