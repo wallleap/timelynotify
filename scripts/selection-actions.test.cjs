@@ -17,9 +17,10 @@ function method(name, optional = false) {
 
 function fixture() {
   const pending = [];
+  const notices = [];
   const names = ['toggleAllSelection', 'toggleGroupSelection', 'setGroupSelection', 'toggleSelect', 'setSelected',
     'enterEditMode', 'exitEditMode', 'onIsEditingChanged', 'onPageVisibleChanged', 'aboutToDisappear'];
-  const context = { exports: {}, MessageCacheStore: {
+  const context = { exports: {}, $r: id => ({ id }), showToast: (_ctx, res) => notices.push(res.id), MessageCacheStore: {
     getAllIdentities: keys => new Promise((resolve, reject) => pending.push({ keys: [...keys], resolve, reject })),
     getGroupIdentities: (keys, group) => new Promise((resolve, reject) => pending.push({ keys: [...keys], group, resolve, reject }))
   }, areGroupMessagesSelected: (ids, messages) => messages.every(m => ids.includes(m.identity)),
@@ -36,6 +37,7 @@ function fixture() {
   } }).outputText, context);
   const view = new context.exports.Harness();
   Object.assign(view, { selectedIds: [], totalCachedCount: 10, keys: ['test-source'], isEditing: true,
+    viewAll: true, historyScopeReady: true, historyScopeReadFailed: false, getUIContext: () => ({}),
     holdingHandViewMounted: true, indexPageVisible: true, homeTabIndex: 0,
     selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
     selectionGroupRequests: new Map(), getVisibleHistoryKeys() { return this.keys; },
@@ -43,7 +45,7 @@ function fixture() {
     onSyncRevisionChanged() {}, cancelContextSelection() {}, cancelHoldingHandAnimation() {},
     resetSearchBottomButton() {}, stopSearchScrollSampling() {},
     searchSeq: 0, loadSeq: 0, searchBackTimer: -1, searchTimer: -1, groupSwitchTimer: -1, scrollToBottomTimer: -1 });
-  return { view, pending, group: key => [{ group: key, identity: `${key}-loaded` }] };
+  return { view, pending, notices, group: key => [{ group: key, identity: `${key}-loaded` }] };
 }
 
 for (const mode of ['all', 'group']) {
@@ -157,3 +159,46 @@ test('较新组请求结束时旧请求仍未结束，不允许旧请求覆盖�
   assert.equal(f.view.selectedIds.length, 0);
   assert.equal(f.view.selectionGroupRequests.size, 0);
 });
+
+for (const mode of ['all', 'select-group', 'deselect-group']) {
+  for (const failure of ['null', 'throw']) {
+    test(`${mode} ${failure} 保留原选择并提示，可重新发起完整查询`, async () => {
+      const f = fixture(); f.view.selectedIds = ['existing-id', 'g-loaded'];
+      const before = f.view.selectedIds;
+      const run = () => mode === 'all' ? f.view.toggleAllSelection() :
+        f.view.setGroupSelection(f.group('g'), mode === 'select-group');
+      const first = run();
+      if (failure === 'null') f.pending[0].resolve(null); else f.pending[0].reject(new Error('fixture-query'));
+      await first;
+      assert.equal(f.view.selectedIds, before);
+      assert.deepEqual(f.notices, ['app.string.notify_load_failed_retry']);
+      assert.equal(f.view.selectionGroupRequests.size, 0);
+      const retry = run(); f.pending[1].resolve(['g-loaded', 'g-history']); await retry;
+      const expected = mode === 'all' ? ['g-loaded', 'g-history'] :
+        mode === 'select-group' ? ['existing-id', 'g-loaded', 'g-history'] : ['existing-id'];
+      assert.deepEqual(Array.from(f.view.selectedIds), expected);
+    });
+  }
+}
+
+for (const mode of ['all', 'group']) {
+  for (const failure of ['null', 'throw']) {
+    for (const change of ['scope', 'exit-reenter', 'single', 'hidden-return']) {
+      test(`${mode} ${change} 后迟到 ${failure} 不提示、不改新选择`, async () => {
+        const f = fixture();
+        const pending = mode === 'all' ? f.view.toggleAllSelection() : f.view.setGroupSelection(f.group('g'), true);
+        if (change === 'scope') f.view.keys = ['other-source'];
+        if (change === 'exit-reenter') { f.view.exitEditMode(); f.view.enterEditMode(); }
+        if (change === 'single') f.view.toggleSelect('new-selection');
+        if (change === 'hidden-return') {
+          f.view.indexPageVisible = false; f.view.onPageVisibleChanged();
+          f.view.indexPageVisible = true; f.view.onPageVisibleChanged();
+        }
+        const before = f.view.selectedIds;
+        if (failure === 'null') f.pending[0].resolve(null); else f.pending[0].reject(new Error('late-fixture'));
+        await pending;
+        assert.equal(f.view.selectedIds, before); assert.deepEqual(f.notices, []);
+      });
+    }
+  }
+}

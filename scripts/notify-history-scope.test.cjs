@@ -31,7 +31,7 @@ function fixture(t) {
     '../common/Constant': { DOMAIN: 0 }, '../model/NotifyMessage': model, '../utils/NotifyIdentity': identity
   });
   const db = new DatabaseSync(':memory:'); db.exec(cache.SQL_CREATE_MSG); t.after(() => db.close());
-  const state = { closed: 0, queries: [], fail: '', failSql: () => false, failKind: '', failAtRow: 0,
+  const state = { closed: 0, transactions: 0, queries: [], fail: '', failSql: () => false, failKind: '', failAtRow: 0,
     queryHold: null, unavailable: false, sourceHold: null, notices: [],
     searchSchedules: 0, countRefreshes: 0 };
   cache.MessageCacheStore.getStore = async () => state.unavailable ? null : {
@@ -46,7 +46,7 @@ function fixture(t) {
       return {
         goToFirstRow: () => { if (failure === 'first') throw new Error('first fixture'); return rows.length > 0; },
         goToNextRow: () => { if (failure === 'next') throw new Error('next fixture'); return ++index < rows.length; },
-        getColumnIndex: name => name,
+        getColumnIndex: name => { if (failure === 'column') throw new Error('column fixture'); return name; },
         getString: name => {
           if (failure === 'field' && index >= state.failAtRow) throw new Error('field fixture');
           return rows[index][name];
@@ -59,6 +59,7 @@ function fixture(t) {
       };
     },
     createTransaction: async () => {
+      state.transactions++;
       db.exec('BEGIN'); return { execute: async (sql, args) => db.prepare(sql).run(...args),
         commit: async () => db.exec('COMMIT'), rollback: async () => db.exec('ROLLBACK') };
     }
@@ -74,7 +75,7 @@ function fixture(t) {
     'refreshVisibleAfterSyncPage', 'fetchSearchPage', 'applySearchPage', 'parseDeletePairs',
     'deleteManualIdsWhileSyncPaused', 'updateSyncErrorPresentation', 'needGuideToConfig',
     'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection',
-    'presentListReadFailure', 'loadMoreInGroup'];
+    'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction'];
   const methods = names.map(name => {
     const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
       viewSource.indexOf(`  private async ${name}(`);
@@ -85,6 +86,7 @@ function fixture(t) {
     MessageCacheStore: cache.MessageCacheStore, ServerManager: { getInstance: () => manager },
     ...identity, showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
     FLAT_PAGE_SIZE: 500, hilog: log, DOMAIN: 0, TAG: 'test',
+    NotifyContextAction: { SelectGroup: 'select-group' },
     NotifySyncService: { getInstance: () => ({ getErrors: () => new Map() }) },
     NotifyMessageService: { getInstance: () => { throw new Error('不得触发网络'); } }
   });
@@ -95,6 +97,10 @@ function fixture(t) {
     syncRevision: 1, displayedSyncRevision: -1, groupEnabled: false, messages: [], groupTotals: new Map(),
     selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
     selectionGroupRequests: new Map(), selectedIds: [], isEditing: true,
+    contextActionGeneration: 0, contextAllowed: true,
+    canRunContextAction() { return this.contextAllowed; },
+    cancelContextSelection() { this.contextActionGeneration++; },
+    enterEditMode() { this.isEditing = true; this.selectedIds = []; },
     holdingHandViewMounted: true, indexPageVisible: true, homeTabIndex: 0,
     searchActive: false, searchSeq: 1, searchQuery: 'history',
     searchResults: [], searchEntryPreview: false, searchTransitioning: false,
@@ -415,3 +421,89 @@ test('旧分组失败期间切换服务并排队，旧失败不提示且最新�
   assert.deepEqual(Array.from(f.view.messages, m => m.deviceKey), ['no-key-history']);
   assert.equal(f.view.listReadFailed, false); assert.deepEqual(f.state.notices, []);
 });
+
+// 身份枚举是选择与删除的共同前置条件，不允许返回部分身份。
+const identitySql = sql => sql.startsWith('SELECT device_key, id FROM');
+for (const group of [null, 'g']) {
+  for (const failKind of ['query', 'first', 'column', 'field', 'next', 'close']) {
+    test(`${group === null ? '全部' : '分组'}身份 ${failKind} 失败返回 null 且释放结果集`, async t => {
+      const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+      f.state.failSql = identitySql; f.state.failKind = failKind;
+      const run = () => group === null ? f.cache.getAllIdentities(['deleted']) : f.cache.getGroupIdentities(['deleted'], group);
+      assert.equal(await run(), null);
+      assert.equal(f.state.closed, failKind === 'query' ? 0 : 1);
+      f.state.failKind = '';
+      assert.deepEqual(new Set(await run()), new Set(['["deleted",1]', '["deleted",2]']));
+    });
+  }
+  test(`${group === null ? '全部' : '分组'}身份第二条读取失败，也不能交付第一条身份`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+    f.state.failSql = identitySql; f.state.failKind = 'field'; f.state.failAtRow = 1;
+    const result = group === null ? await f.cache.getAllIdentities(['deleted']) :
+      await f.cache.getGroupIdentities(['deleted'], group);
+    assert.equal(result, null); assert.equal(f.state.closed, 1);
+  });
+  test(`${group === null ? '全部' : '整组'}删除枚举失败在任何删除前中止，重试才清理`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+    await f.view.refreshVisibleAfterSyncPage(1);
+    f.state.failSql = identitySql; f.state.failKind = 'field'; f.state.failAtRow = 1;
+    const beforeQueries = f.state.queries.length;
+    const result = await f.view.deleteManualIdsWhileSyncPaused(null, group);
+    assert.equal(result.localFailed, true); assert.equal(result.deletedIds.length, 0);
+    assert.equal(f.state.transactions, 0);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+    assert.ok(f.state.queries.slice(beforeQueries).every(identitySql));
+    f.state.failKind = '';
+    const retry = await f.view.deleteManualIdsWhileSyncPaused(null, group);
+    assert.equal(retry.localFailed, false); assert.equal(retry.deletedIds.length, 2);
+    assert.equal(f.state.transactions, 1);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 0);
+  });
+}
+
+test('身份查询数据库不可用返回 null；明确空来源和正常空库返回空数组', async t => {
+  const f = fixture(t); f.state.unavailable = true;
+  assert.equal(await f.cache.getAllIdentities(['deleted']), null);
+  assert.equal(await f.cache.getGroupIdentities(['deleted'], 'g'), null);
+  assert.equal((await f.cache.getAllIdentities([])).length, 0);
+  assert.equal((await f.cache.getGroupIdentities([], 'g')).length, 0);
+  f.state.unavailable = false;
+  assert.equal((await f.cache.getAllIdentities(['deleted'])).length, 0);
+  assert.equal((await f.cache.getGroupIdentities(['deleted'], 'g')).length, 0);
+});
+
+for (const failure of ['null', 'throw']) {
+  test(`长按多选分组 ${failure} 不进入多选、不改选择且可重试`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+    await f.view.refreshVisibleAfterSyncPage(1); f.view.groupEnabled = true; f.view.isEditing = false;
+    f.view.selectedIds = ['old-selection']; const before = f.view.selectedIds;
+    const original = f.cache.getGroupIdentities;
+    f.cache.getGroupIdentities = async () => { if (failure === 'throw') throw new Error('fixture'); return null; };
+    const target = { grouped: true, groupKey: 'g', groupTotal: 2, message: f.view.messages[0] };
+    await f.view.handleContextAction('select-group', target);
+    assert.equal(f.view.isEditing, false); assert.equal(f.view.selectedIds, before);
+    assert.deepEqual(f.state.notices, ['app.string.notify_load_failed_retry']);
+    f.cache.getGroupIdentities = original;
+    await f.view.handleContextAction('select-group', target);
+    assert.equal(f.view.isEditing, true);
+    assert.deepEqual(new Set(f.view.selectedIds), new Set(['["deleted",1]', '["deleted",2]']));
+  });
+  for (const change of ['generation', 'scope', 'hidden', 'mode']) {
+    test(`长按多选分组 ${change} 后迟到 ${failure} 不提示、不进入编辑`, async t => {
+      const f = fixture(t); f.add('deleted', 1); await f.view.refreshVisibleAfterSyncPage(1);
+      f.view.groupEnabled = true; f.view.isEditing = false;
+      let resolve, reject, entered; const started = new Promise(res => { entered = res; });
+      f.cache.getGroupIdentities = () => new Promise((res, rej) => { resolve = res; reject = rej; entered(); });
+      const pending = f.view.handleContextAction('select-group',
+        { grouped: true, groupKey: 'g', groupTotal: 1, message: f.view.messages[0] });
+      await started;
+      if (change === 'generation') f.view.cancelContextSelection();
+      if (change === 'scope') { f.view.viewAll = false; f.manager.current = 1; }
+      if (change === 'hidden') f.view.contextAllowed = false;
+      if (change === 'mode') f.view.groupEnabled = false;
+      if (failure === 'null') resolve(null); else reject(new Error('late-fixture'));
+      await pending;
+      assert.equal(f.view.isEditing, false); assert.deepEqual(f.state.notices, []);
+    });
+  }
+}

@@ -109,9 +109,11 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 页面使用的 `loadAllGroupedLatest()`、`getAllGroupTotals()` 和 `loadAllGroupOlder()` 在数据库不可用、查询、字段读取、游标移动或结果集关闭失败时返回 `null`，不交付空或部分消息／计数；明确空来源及正常无消息仍返回空结果。各已打开结果集在 `finally` 中释放。分组首屏、平铺计数或刷新补回任一组历史失败时，页面保留原消息、计数、分页深度及已吸收的同步版本，显示本地读取错误；远端同步成功不清除此错误，整份快照重试成功才恢复。组内加载更多失败保留原页、提示重试并解除忙状态；旧代次、范围或模式的失败不污染新列表，排队的新刷新仍会执行。测试按真实 SQL 阶段注入上述故障，覆盖第二组计数失败及 501 条组历史的刷新／分页保护。旧的未使用单来源查询未在本项调整。
 
+`getAllIdentities()` 与 `getGroupIdentities()` 同样以 `null` 表示数据库、查询、列／字段、游标或关闭失败，不交付已读出的部分身份；正常空库、空组和明确空来源仍返回空数组。全选、组选及长按“多选分组”失败时保留原选择、提示重试；退出会话、切换来源、较新选择操作或菜单失效后的迟到失败不提示。全部／整组删除拿不到完整身份时，在读取解密失败项、发远端删除或执行本地删除事务前中止，返回现有失败结果。`notify-history-scope.test.cjs` 用真实身份 SQL 注入各阶段故障并检查无删除副作用；`selection-actions.test.cjs` 用可控延迟覆盖空失败／意外异常、重试及旧会话隔离。不改变已知正常身份的删除规则。
+
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
-  node --test scripts/notify-history-scope.test.cjs scripts/selected-export.test.cjs
+  node --test scripts/notify-history-scope.test.cjs scripts/selection-actions.test.cjs scripts/selected-export.test.cjs
 ```
 
 ## 防止测试自身误判的回归

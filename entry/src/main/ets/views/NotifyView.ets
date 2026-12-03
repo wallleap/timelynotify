@@ -2949,9 +2949,19 @@ export struct NotifyView {
       if (action === NotifyContextAction.ExpandGroup) {
         if (!this.isGroupExpanded(target.groupKey)) this.toggleGroupExpanded(target.groupKey);
       } else if (action === NotifyContextAction.SelectGroup) {
-        const ids: string[] = await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), target.groupKey);
+        let ids: string[] | null = null;
+        try {
+          ids = await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), target.groupKey);
+        } catch (_err) {
+          // 意外拒绝也按读取失败处理，先由下方会话门禁决定是否仍可提示。
+        }
         if (generation !== this.contextActionGeneration || !this.canRunContextAction() || this.isEditing ||
-          scope !== this.getVisibleHistoryKeys().join('|') || ids.length === 0) return;
+          !this.groupEnabled || scope !== this.getVisibleHistoryKeys().join('|')) return;
+        if (ids === null) {
+          showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+          return;
+        }
+        if (ids.length === 0) return;
         this.enterEditMode();
         this.selectedIds = ids;
       } else if (action === NotifyContextAction.DeleteGroup) {
@@ -3032,14 +3042,22 @@ export struct NotifyView {
     // 从本地缓存查询所有消息身份，确保全选覆盖未加载到内存的历史消息
     const selectedSnapshot: string = JSON.stringify(this.selectedIds);
     try {
-      const allIds: string[] = await MessageCacheStore.getAllIdentities(keys);
+      const allIds: string[] | null = await MessageCacheStore.getAllIdentities(keys);
       if (!this.canApplySelectionAction(generation, allGeneration, keys) ||
         request !== this.selectionRequestSequence ||
         selectedSnapshot !== JSON.stringify(this.selectedIds)) return;
+      if (allIds === null) {
+        showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+        return;
+      }
       this.selectedIds = allIds;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'toggleAllSelection 失败：%{public}s',
         err instanceof Error ? err.message : String(err));
+      if (this.canApplySelectionAction(generation, allGeneration, keys) &&
+        request === this.selectionRequestSequence && selectedSnapshot === JSON.stringify(this.selectedIds)) {
+        showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+      }
     }
   }
 
@@ -3611,9 +3629,13 @@ export struct NotifyView {
     const request: number = ++this.selectionRequestSequence;
     this.selectionGroupRequests.set(groupKey, request);
     try {
-      const groupIds: string[] = await MessageCacheStore.getGroupIdentities(keys, groupKey);
+      const groupIds: string[] | null = await MessageCacheStore.getGroupIdentities(keys, groupKey);
       if (!this.canApplySelectionAction(generation, allGeneration, keys) ||
         this.selectionGroupRequests.get(groupKey) !== request) return;
+      if (groupIds === null) {
+        showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+        return;
+      }
       // 不同组的响应合并到提交时的选择集合，不能拿请求前快照覆盖另一组。
       if (selected) {
         const existing: Set<string> = new Set<string>(this.selectedIds);
@@ -3632,6 +3654,10 @@ export struct NotifyView {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'setGroupSelection 失败：%{public}s',
         err instanceof Error ? err.message : String(err));
+      if (this.canApplySelectionAction(generation, allGeneration, keys) &&
+        this.selectionGroupRequests.get(groupKey) === request) {
+        showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+      }
     } finally {
       // 旧请求收尾不能删除该组更新请求的身份。
       if (this.selectionGroupRequests.get(groupKey) === request) this.selectionGroupRequests.delete(groupKey);
@@ -3717,10 +3743,10 @@ export struct NotifyView {
       result.localFailed = true;
       return result;
     }
-    const targetIds: string[] = ids ?? (groupKey === null
+    const targetIds: string[] | null = ids ?? (groupKey === null
       ? await MessageCacheStore.getAllIdentities(this.getVisibleHistoryKeys())
       : await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), groupKey));
-    if (targetIds.length === 0 && ids === null && this.totalCachedCount > 0) {
+    if (targetIds === null || targetIds.length === 0 && ids === null && this.totalCachedCount > 0) {
       result.localFailed = true;
       return result;
     }

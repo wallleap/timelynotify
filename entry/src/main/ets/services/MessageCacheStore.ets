@@ -1307,27 +1307,33 @@ export class MessageCacheStore {
    * 获取指定 device_keys 下所有消息的身份字符串（JSON.stringify([deviceKey, id])）。
    * 用于"全选"时选中全部本地缓存消息，不受列表分页加载数量限制。
    * 只查询 device_key 和 id 两列，避免加载完整消息对象造成内存压力。
+   * null 表示读取失败，不能把已读出的部分身份交给选择或删除流程。
    */
-  static async getAllIdentities(deviceKeys: string[]): Promise<string[]> {
+  static async getAllIdentities(deviceKeys: string[]): Promise<string[] | null> {
     const identities: string[] = [];
-    const db = await MessageCacheStore.getStore();
-    if (!db || deviceKeys.length === 0) {
+    if (deviceKeys.length === 0) {
       return identities;
     }
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
       const rs: relationalStore.ResultSet = await db.querySql(
         `SELECT device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?)`, [...deviceKeys, Date.now()]);
-      if (rs.goToFirstRow()) {
-        const dkIdx: number = rs.getColumnIndex('device_key');
-        const idIdx: number = rs.getColumnIndex('id');
-        do {
-          identities.push(JSON.stringify([rs.getString(dkIdx), rs.getLong(idIdx)]));
-        } while (rs.goToNextRow());
+      try {
+        if (rs.goToFirstRow()) {
+          const dkIdx: number = rs.getColumnIndex('device_key');
+          const idIdx: number = rs.getColumnIndex('id');
+          do {
+            identities.push(JSON.stringify([rs.getString(dkIdx), rs.getLong(idIdx)]));
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        rs.close();
       }
-      rs.close();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'getAllIdentities 失败：%{public}s', formatError(err));
+      return null;
     }
     return identities;
   }
@@ -1398,29 +1404,35 @@ export class MessageCacheStore {
   /**
    * 获取指定 device_keys 下某个 group_key 的所有消息身份字符串。
    * 用于 group 勾选时覆盖该组全部本地缓存消息（含未加载到列表内存的历史消息）。
+   * null 与正常空组分开，读取失败不交付部分身份。
    */
-  static async getGroupIdentities(deviceKeys: string[], groupKey: string): Promise<string[]> {
+  static async getGroupIdentities(deviceKeys: string[], groupKey: string): Promise<string[] | null> {
     const identities: string[] = [];
-    const db = await MessageCacheStore.getStore();
-    if (!db || deviceKeys.length === 0) {
+    if (deviceKeys.length === 0) {
       return identities;
     }
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
       const args: Array<string | number> = [...deviceKeys, Date.now()];
       args.push(groupKey);
       const rs: relationalStore.ResultSet = await db.querySql(
         `SELECT device_key, id FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=?`, args);
-      if (rs.goToFirstRow()) {
-        const dkIdx: number = rs.getColumnIndex('device_key');
-        const idIdx: number = rs.getColumnIndex('id');
-        do {
-          identities.push(JSON.stringify([rs.getString(dkIdx), rs.getLong(idIdx)]));
-        } while (rs.goToNextRow());
+      try {
+        if (rs.goToFirstRow()) {
+          const dkIdx: number = rs.getColumnIndex('device_key');
+          const idIdx: number = rs.getColumnIndex('id');
+          do {
+            identities.push(JSON.stringify([rs.getString(dkIdx), rs.getLong(idIdx)]));
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        rs.close();
       }
-      rs.close();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'getGroupIdentities 失败：%{public}s', formatError(err));
+      return null;
     }
     return identities;
   }
