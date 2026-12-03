@@ -4648,21 +4648,37 @@ export struct NotifyView {
     }
   }
 
+  /** 导出文件不随页面变化取消；结果提示只属于发起时的可见选择会话。 */
+  private canPresentSelectedExportResult(generation: number, request: number, keys: string[], ids: string[]): boolean {
+    return this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0 && this.isEditing &&
+      generation === this.selectionActionGeneration && request === this.selectionRequestSequence &&
+      JSON.stringify(keys) === JSON.stringify(this.getVisibleHistoryKeys()) &&
+      JSON.stringify(ids) === JSON.stringify(this.selectedIds);
+  }
+
   /** 导出选中消息：文件写入与序列化由 NotifyExportService 处理。 */
   private async exportSelectedMessages(): Promise<void> {
     if (this.exportingSelected || this.selectedIds.length === 0) {
       return;
     }
+    // 来源和选择同时固定；普通同步版本更新不撤销本次已受理的导出提示。
+    const generation: number = this.selectionActionGeneration;
+    const request: number = this.selectionRequestSequence;
+    const keys: string[] = this.getVisibleHistoryKeys().slice();
+    const ids: string[] = this.selectedIds.slice();
     const uiContext: UIContext = this.getUIContext();
     this.exportingSelected = true;
     try {
       const abilityContext = this.getAbilityContext();
       if (!abilityContext) {
-        showToast(uiContext, $r('app.string.notify_context_failed'));
+        if (this.canPresentSelectedExportResult(generation, request, keys, ids)) {
+          showToast(uiContext, $r('app.string.notify_context_failed'));
+        }
         return;
       }
       const count: number =
-        await NotifyExportService.exportSelected(abilityContext, this.getVisibleHistoryKeys(), this.selectedIds);
+        await NotifyExportService.exportSelected(abilityContext, keys, ids);
+      if (!this.canPresentSelectedExportResult(generation, request, keys, ids)) return;
       if (count < 0) {
         showToast(uiContext, $r('app.string.notify_device_unregistered'));
       } else if (count > 0) {
@@ -4671,8 +4687,11 @@ export struct NotifyView {
     } catch (err) {
       const message: string = err instanceof Error ? err.message : String(err);
       hilog.warn(DOMAIN, TAG, '导出选中消息失败：%{public}s', message);
-      showToast(uiContext, $r('app.string.notify_export_failed'));
+      if (this.canPresentSelectedExportResult(generation, request, keys, ids)) {
+        showToast(uiContext, $r('app.string.notify_export_failed'));
+      }
     } finally {
+      // 单次导出持续到真实操作结束；离页不提前解锁，避免并发打开保存流程。
       this.exportingSelected = false;
     }
   }
