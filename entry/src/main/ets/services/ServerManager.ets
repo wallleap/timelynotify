@@ -481,16 +481,36 @@ export class ServerManager {
     return this.viewAllMode;
   }
 
-  /** 设置视图模式并通知监听者（NotifyView 据此切换列表数据范围） */
-  setViewAllMode(viewAll: boolean): void {
-    if (this.viewAllMode === viewAll) {
-      return;
+  /** 显示范围写盘确认后才通知列表；返回 false 时保持原范围供调用方重试。 */
+  async setViewAllMode(viewAll: boolean): Promise<boolean> {
+    await this.ensureLoaded();
+    try {
+      return await this.serializePersistence(() => this.commitViewAllMode(resolveContext(null), viewAll));
+    } catch (_err) {
+      hilog.warn(DOMAIN, TAG, '显示范围保存失败');
+      return false;
+    }
+  }
+
+  /** 范围偏好独立分区，但与服务器配置共享保存/恢复队列，避免刷入未确认缓存。 */
+  private async commitViewAllMode(ctx: common.Context | null, viewAll: boolean): Promise<boolean> {
+    if (!await this.restorePendingPartitionWrites(ctx)) return false;
+    if (this.viewAllMode === viewAll) return true;
+    const previous: boolean = this.viewAllMode;
+    const storageKey: string = PreferencesUtil.KEY_SERVER_VIEW_ALL_MODE;
+    try {
+      if (!await PreferencesUtil.putString(ctx, storageKey, viewAll ? 'true' : 'false') ||
+        this.viewAllMode !== previous) {
+        throw new Error('View mode not committed');
+      }
+    } catch (_err) {
+      this.pendingPartitionRestores.set(storageKey, previous ? 'true' : 'false');
+      await this.restorePendingPartitionWrites(ctx);
+      return false;
     }
     this.viewAllMode = viewAll;
-    // 视图范围与服务器列表独立保存，切换后无需等待即可刷新页面。
-    PreferencesUtil.putString(null, PreferencesUtil.KEY_SERVER_VIEW_ALL_MODE, viewAll ? 'true' : 'false');
-    hilog.info(DOMAIN, TAG, '视图模式切换：%{public}s', viewAll ? '全部' : '单服务器');
     this.emitChange();
+    return true;
   }
 
   getCurrentBaseURL(): string {

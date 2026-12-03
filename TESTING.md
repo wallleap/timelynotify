@@ -77,9 +77,11 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 快速切换按调用顺序处理，最后一次失败时保留上一项成功选择；目标在排队期间已删除时返回 `false`，不注册已删服务。回归同时覆盖“切换后删除”的回退及“添加后切换”的最终列表与选中项。保护仍为进程内补偿，不保证其它 Preferences 写入互斥或中断恢复的原子性。
 
-通知服务弹窗等待 `switchTo()` 保存确认，并复核目标仍是当前服务，成功后才关闭聚合并关窗；失败或异常复用中英文“操作失败”提示，保留弹窗与原显示范围供重试。选择当前项也等待管理器确认，不能绕过待恢复门禁。等待期间禁用选项连点，失败后解除忙状态；“全部通知”在没有等待请求时保留原行为。
+`ServerManager.setViewAllMode()` 返回 `Promise<boolean>`，等待初始化并复用服务器配置的保存／恢复队列，只写显示范围分区；写盘成功后才更新运行时范围和发布事件。put／flush 失败或异常返回 `false` 并补偿原值，恢复未完成则阻止后续保存，相同范围请求也不能绕过门禁。缺省仍为全部通知，不改变存储键或格式。
 
-主动关闭或离场会废弃旧 UI 回调，不再由迟到结果提示、改变显示范围或再次关窗；重新打开后，旧请求也不能清除新请求的忙状态。该机制不取消已进入管理器的保存，关闭后当前服务 ID 仍可能保存完成。显示范围偏好仍沿用 `setViewAllMode()`，其写盘结果确认不属于本次弹窗修改。
+通知服务弹窗选择单服务时，先等待 `switchTo()` 保存确认并复核目标，再等待范围保存，全部成功才关窗；选择“全部通知”也等待范围确认。失败或异常复用中英文“操作失败”提示并留窗重试，等待期间禁用选项连点。ID 成功而范围失败时保留已确认 ID 和原显示范围，不回退成功保存；两步不构成原子事务。
+
+主动关闭或离场会废弃旧 UI 回调，不再由迟到结果提示、发起下一阶段保存或再次关窗；重新打开后，旧请求也不能清除新请求的忙状态。该机制不取消已进入管理器的保存，关闭后已受理的 ID 或范围仍可能保存完成并生效。补偿仅在进程内生效，不保证与其它服务 Preferences 写入互斥或崩溃原子性。
 
 `scripts/server-switch.test.cjs` 转译真实管理器，使用内存／磁盘 Preferences 和注册替身，验证 put、flush、异常、恢复失败、快速切换、删除排队及注册启动时机。无需联网或真实凭据，不验证设备存储故障及弹窗交互：
 
@@ -88,11 +90,11 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
   node --test scripts/server-switch.test.cjs scripts/server-add.test.cjs scripts/server-delete.test.cjs
 ```
 
-`scripts/server-switch-dialog.test.cjs` 提取实际弹窗生命周期、选择及关闭方法，以可控管理器替身覆盖失败保留、连点、当前项确认、关闭／重开后的迟到结果和重试。不加载 ArkUI，不替代设备上的弹窗和禁用状态视觉验证：
+`scripts/server-view-mode.test.cjs` 转译真实管理器，用 Preferences 内存／磁盘替身覆盖范围独立分区、保存失败恢复、重启、恢复门禁和与服务器选择共用队列；不验证真实设备存储故障。`scripts/server-switch-dialog.test.cjs` 提取实际弹窗生命周期、选择及关闭方法，以可控管理器替身覆盖 ID 与范围两阶段失败保留、连点、当前项确认、关闭／重开后的迟到结果和重试。不加载 ArkUI，不替代设备上的弹窗和禁用状态视觉验证：
 
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
-  node --test scripts/server-switch-dialog.test.cjs
+  node --test scripts/server-view-mode.test.cjs scripts/server-switch-dialog.test.cjs
 ```
 
 ## 防止测试自身误判的回归

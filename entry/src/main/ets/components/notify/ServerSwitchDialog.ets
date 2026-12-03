@@ -94,13 +94,27 @@ export struct ServerSwitchDialog {
     return !this.viewAll && id === this.currentId;
   }
 
-  /** 选择「全部通知」：进入聚合视图并关闭弹窗 */
-  private selectAll(): void {
+  /** 选择「全部通知」也等待范围保存，失败保留弹窗和原范围。 */
+  private async selectAll(): Promise<void> {
     if (!this.dialogActive || this.switching) return;
-    if (!this.viewAll) {
-      ServerManager.getInstance().setViewAllMode(true);
+    this.switching = true;
+    const generation: number = ++this.selectionGeneration;
+    try {
+      const mgr: ServerManager = ServerManager.getInstance();
+      const saved: boolean = await mgr.setViewAllMode(true);
+      if (!this.dialogActive || generation !== this.selectionGeneration) return;
+      if (!saved || !mgr.getViewAllMode()) {
+        showToast(this.getUIContext(), $r('app.string.notify_operation_failed'));
+        return;
+      }
+      this.close();
+    } catch (_err) {
+      if (this.dialogActive && generation === this.selectionGeneration) {
+        showToast(this.getUIContext(), $r('app.string.notify_operation_failed'));
+      }
+    } finally {
+      if (generation === this.selectionGeneration) this.switching = false;
     }
-    this.close();
   }
 
   /** 等待选中项保存成功再关闭聚合；失败保留弹窗及原显示范围供重试。 */
@@ -117,7 +131,13 @@ export struct ServerSwitchDialog {
         showToast(this.getUIContext(), $r('app.string.notify_operation_failed'));
         return;
       }
-      if (mgr.getViewAllMode()) mgr.setViewAllMode(false);
+      // ID 与范围分步确认；范围失败保留已确认 ID，显示范围维持原样，留窗供重试。
+      const rangeSaved: boolean = await mgr.setViewAllMode(false);
+      if (!this.dialogActive || generation !== this.selectionGeneration) return;
+      if (!rangeSaved || mgr.getViewAllMode() || mgr.getCurrentServer()?.id !== server.id) {
+        showToast(this.getUIContext(), $r('app.string.notify_operation_failed'));
+        return;
+      }
       this.close();
     } catch (_err) {
       // 不显示异常正文，避免服务器地址、Token 等内容进入提示。
