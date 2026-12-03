@@ -200,7 +200,7 @@ test('并发添加相同地址不重复创建，后来的 Token 覆盖；与 Key
   assert.equal(restarted.getList().find(entry => entry.id === 'b').deviceKey, 'new-key-b');
 });
 
-test('添加等待期间独立切换改变目标时，旧候选不覆盖当前选择', async () => {
+test('添加先完成，后发切换排队执行；新增条目和最终选择均可重启恢复', async () => {
   const f = await fixture();
   let release, started;
   const waiting = new Promise(resolve => { started = resolve; });
@@ -211,11 +211,13 @@ test('添加等待期间独立切换改变目标时，旧候选不覆盖当前�
   await waiting;
   const switching = f.manager.switchTo(null, 'b');
   release();
-  assert.equal(await adding, null);
+  assert.ok(await adding);
   assert.equal(await switching, true);
   assert.equal(f.manager.getCurrentServer().id, 'b');
-  assert.equal(f.manager.getList().length, 3);
-  assert.equal((await f.restart()).getCurrentServer().id, 'b');
+  assert.equal(f.manager.getList().length, 4);
+  const restarted = await f.restart();
+  assert.equal(restarted.getCurrentServer().id, 'b');
+  assert.equal(restarted.getList().some(entry => entry.baseURL === 'https://new.invalid'), true);
 });
 
 /** 提取实际 confirm 方法，UI 壳仅记录提示、关闭与成功回调。 */

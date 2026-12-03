@@ -669,23 +669,47 @@ export class ServerManager {
     return `${base}${p}`;
   }
 
-  // 切换到指定 id 的服务器；返回 true 表示已切换并持久化。context 可传 null
+  /** 选中 ID 保存确认后才发布切换；失败保持原选择并允许重试。 */
   async switchTo(context: common.Context | null, id: string): Promise<boolean> {
-    const ctx: common.Context | null = resolveContext(context);
-    const server = this.findById(id);
-    if (!server) {
-      hilog.warn(DOMAIN, TAG, 'switchTo 目标不存在 id=%{public}s', id);
+    await this.ensureLoaded();
+    try {
+      return await this.serializePersistence(() => this.commitServerSelection(resolveContext(context), id));
+    } catch (_err) {
+      hilog.warn(DOMAIN, TAG, '切换服务器保存失败');
       return false;
     }
-    if (this.currentId === id) {
-      return true;
+  }
+
+  /** 与增删及鉴权配置排队；不连带写入列表、Key、Token 等无关分区。 */
+  private async commitServerSelection(ctx: common.Context | null, id: string): Promise<boolean> {
+    if (!await this.restorePendingPartitionWrites(ctx)) return false;
+    const server: ServerEntry | null = this.findById(id);
+    if (!server) {
+      hilog.warn(DOMAIN, TAG, '切换服务器目标不存在');
+      return false;
+    }
+    if (this.currentId === id) return true;
+    const previousId: string = this.currentId;
+    const baseURL: string = server.baseURL;
+    try {
+      if (!await PreferencesUtil.putString(ctx, PreferencesUtil.KEY_SERVER_CURRENT_ID, id) ||
+        this.currentId !== previousId || this.findById(id) !== server || server.baseURL !== baseURL) {
+        throw new Error('Server selection not committed');
+      }
+    } catch (_err) {
+      // flush 失败或抛错后恢复缓存；恢复未成则留在同一分区门禁，后续配置写入先补试。
+      this.pendingPartitionRestores.set(PreferencesUtil.KEY_SERVER_CURRENT_ID, previousId);
+      await this.restorePendingPartitionWrites(ctx);
+      return false;
     }
     this.currentId = id;
-    await this.persist(ctx);
-    hilog.info(DOMAIN, TAG, '已切换服务器：id=%{public}s url=%{public}s', server.id, server.baseURL);
     this.emitChange();
-    // 切换后异步验证/还原 device_key，不阻塞返回
-    this.syncKeyForServerAsync(ctx, id);
+    // 只在提交后验证/还原设备 Key；注册失败沿原同步链路重试，不推翻已保存的选择。
+    try {
+      this.syncKeyForServerAsync(ctx, id);
+    } catch (_err) {
+      hilog.warn(DOMAIN, TAG, '切换后的注册未启动，等待同步重试');
+    }
     return true;
   }
 
@@ -768,7 +792,7 @@ export class ServerManager {
       previousValues.push(previousId);
       candidateValues.push(entry.id);
     }
-    // 独立切换尚未纳入提交队列，等待写盘时它可能改变目标；不可用旧快照覆盖新状态。
+    // 调用方可能持有条目引用；等待写盘时仍核对快照，避免外部变化被旧候选覆盖。
     const snapshotCurrent = (): boolean => {
       if (this.currentId !== previousId || this.servers.length !== previousServers.length ||
         this.customServersJson() !== previousCustoms || entry.clientToken !== previousToken) return false;
@@ -858,7 +882,7 @@ export class ServerManager {
       previousValues.push(previousId);
       candidateValues.push(nextId);
     }
-    // 独立切换仍可能在写盘期间改变 currentId；有变化则撤销本次候选，不覆盖新选择。
+    // 即使业务操作已排队，也复核外部持有的条目引用；变化时不覆盖新运行时状态。
     const snapshotCurrent = (): boolean => {
       if (this.currentId !== previousId || this.servers.length !== previousServers.length ||
         this.customServersJson() !== previousCustoms || this.builtinDeviceKeysJson() !== previousKeys ||

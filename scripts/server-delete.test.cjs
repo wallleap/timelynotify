@@ -172,7 +172,7 @@ test('删除与添加、Key 和重命名排队，不复活删除条目或覆盖�
   assert.equal(restarted.getCurrentClientToken(), 'new-token');
 });
 
-test('删除等待中独立切换改变当前项，撤销旧删除而不覆盖新选择', async () => {
+test('删除先完成，后发切换排队执行；已删条目不复活且最终选择持久化', async () => {
   const f = await fixture();
   let release, started;
   const waiting = new Promise(resolve => { started = resolve; });
@@ -183,11 +183,14 @@ test('删除等待中独立切换改变当前项，撤销旧删除而不覆盖�
   await waiting;
   const switching = f.manager.switchTo(null, 'b');
   release();
-  assert.equal(await deletion, false);
+  assert.equal(await deletion, true);
   assert.equal(await switching, true);
-  assert.equal(f.manager.getList().length, 3);
+  assert.equal(f.manager.getList().length, 2);
+  assert.equal(f.manager.getList().some(entry => entry.id === 'a'), false);
   assert.equal(f.manager.getCurrentServer().id, 'b');
   assert.equal((await f.restart()).getCurrentServer().id, 'b');
+  assert.equal(await f.manager.switchTo(null, 'a'), false);
+  assert.equal(f.manager.getCurrentServer().id, 'b');
 });
 
 /** 提取实际删除回调验证 false 不触发密钥清理；不模拟页面布局。 */

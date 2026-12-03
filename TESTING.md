@@ -49,7 +49,7 @@ hdc -t "$HDC_TARGET" shell aa test -b cn.oicode.timelynotify -m entry_test \
 
 添加服务器时，新列表及当前选中 ID 全部保存确认后，才更新运行时列表、发布变更和启动注册。添加已有地址时，非空 Token 与选中项同样先保存；留空不清除旧 Token，不改变已有名称和设备 Key。失败返回空结果，不显示成功、不启动注册；添加弹窗保留输入并释放忙状态，可重试，重复点击不会并发提交。
 
-添加与删除、Key、Token、重命名共用保存队列，候选基于队列执行时的最新状态；失败时恢复已尝试的原分区，恢复未完成则沿用待恢复门禁，后续保存先补试恢复。独立切换在等待期间改变目标时，旧添加候选不覆盖新运行时状态。该保护为进程内补偿，不是跨多个 Preferences 写入的崩溃原子事务；恢复也失败时若进程中断或其它写入刷盘，磁盘仍可能保留部分候选。不改存储格式、迁移历史数据或保证其它服务的 Preferences 写入互斥；独立切换的保存失败问题另行处理。
+添加与删除、切换、Key、Token、重命名共用保存队列，候选基于队列执行时的最新状态；失败时恢复已尝试的原分区，恢复未完成则沿用待恢复门禁，后续保存先补试恢复。添加与切换按请求顺序执行，已确认的新条目不会被后发切换撤销，最终选中项以最后成功提交为准。该保护为进程内补偿，不是跨多个 Preferences 写入的崩溃原子事务；恢复也失败时若进程中断或其它写入刷盘，磁盘仍可能保留部分候选。不改存储格式、迁移历史数据或保证其它服务的 Preferences 写入互斥。
 
 `scripts/server-add.test.cjs` 转译真实管理器并提取实际弹窗确认方法，用整份缓存 flush 的内存／磁盘替身注入 put、flush、异常及恢复失败，覆盖重试、已有地址 Token、并发去重、与 Key／名称更新排队及切换期间的旧结果隔离。地址和凭据均为虚构，不访问真实服务器或应用库，不替代真机存储故障和弹窗交互验证：
 
@@ -69,6 +69,21 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/server-delete.test.cjs scripts/server-device-key.test.cjs scripts/server-rename.test.cjs
+```
+
+## 切换服务器的保存边界
+
+`ServerManager.switchTo()` 等待初始化并与增删、鉴权配置排队，只写当前选中 ID。写盘确认前仍返回原当前服务，不发布变更、不启动注册；保存失败或抛异常时返回 `false` 并恢复原选中分区，恢复未完成时先补试恢复。选择已确认的当前项不重复写盘或注册，但也不能绕过待恢复门禁。保存成功后才更新运行时选择并发出事件，后续注册失败不推翻已保存的选择。
+
+快速切换按调用顺序处理，最后一次失败时保留上一项成功选择；目标在排队期间已删除时返回 `false`，不注册已删服务。回归同时覆盖“切换后删除”的回退及“添加后切换”的最终列表与选中项。保护仍为进程内补偿，不保证其它 Preferences 写入互斥或中断恢复的原子性。
+
+本节只覆盖管理器及已有等待布尔结果的调用方。通知服务弹窗仍会先切单服务视图并关闭，再异步调用切换；它的等待、失败提示和重试交互另行处理，不能将管理器验证表述为该弹窗已修复。
+
+`scripts/server-switch.test.cjs` 转译真实管理器，使用内存／磁盘 Preferences 和注册替身，验证 put、flush、异常、恢复失败、快速切换、删除排队及注册启动时机。无需联网或真实凭据，不验证设备存储故障及弹窗交互：
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/server-switch.test.cjs scripts/server-add.test.cjs scripts/server-delete.test.cjs
 ```
 
 ## 防止测试自身误判的回归
