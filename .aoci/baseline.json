@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-03T02:26:53Z",
+  "updated_at": "2026-12-03T03:28:49Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "9fb7b51993270e7a37f1deb512262680751873d7fe799a650d112c6f19364fb2",
-      "size": 14019,
-      "normalized_sha256": "9fb7b51993270e7a37f1deb512262680751873d7fe799a650d112c6f19364fb2"
+      "sha256": "15f6274811b76853ea53d9c6cbb7bb2b49dd1fba64401194374d05144993553a",
+      "size": 14935,
+      "normalized_sha256": "15f6274811b76853ea53d9c6cbb7bb2b49dd1fba64401194374d05144993553a"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "a0d71c2767eb4d2338c0eeea0f1ddde148d126cb5fb696e9e794d864b8981073",
-      "size": 69873,
-      "normalized_sha256": "a0d71c2767eb4d2338c0eeea0f1ddde148d126cb5fb696e9e794d864b8981073"
+      "sha256": "0325f3926f9f55de0dd443c9189d24474ea91846c9c5632d89ad6a23149db084",
+      "size": 70009,
+      "normalized_sha256": "0325f3926f9f55de0dd443c9189d24474ea91846c9c5632d89ad6a23149db084"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -824,9 +824,9 @@
     },
     "entry/src/main/ets/services/MessageCacheStore.ets": {
       "role": "index",
-      "sha256": "839dc41d67b748aac53cffeab5180cb9f51acfd14bee15e272d2c55a1e2a3076",
-      "size": 63051,
-      "normalized_sha256": "839dc41d67b748aac53cffeab5180cb9f51acfd14bee15e272d2c55a1e2a3076"
+      "sha256": "edd12a348b8b86e06321bc36b6e331b3ff91a06ccd2beb7d930dd9daa1eb71be",
+      "size": 63703,
+      "normalized_sha256": "edd12a348b8b86e06321bc36b6e331b3ff91a06ccd2beb7d930dd9daa1eb71be"
     },
     "entry/src/main/ets/services/MessageCryptoService.ets": {
       "role": "index",
@@ -920,9 +920,9 @@
     },
     "entry/src/main/ets/views/NotifyView.ets": {
       "role": "index",
-      "sha256": "70a3c15b259a36ef7f19529ba0443f29b344c46b404bdf9576800f407134d80d",
-      "size": 194229,
-      "normalized_sha256": "70a3c15b259a36ef7f19529ba0443f29b344c46b404bdf9576800f407134d80d"
+      "sha256": "830654496d0681da13b6550d09e34c36d5bfaf93d809b66eb594ddb195776284",
+      "size": 196404,
+      "normalized_sha256": "830654496d0681da13b6550d09e34c36d5bfaf93d809b66eb594ddb195776284"
     },
     "entry/src/main/ets/views/ServerView.ets": {
       "role": "index",
@@ -1801,9 +1801,9 @@
     },
     "scripts/notify-history-scope.test.cjs": {
       "role": "index",
-      "sha256": "7926a21e8e37978056d9f85fcfb6c52092e6912b9ec2276c648ea8ab94827b06",
-      "size": 15983,
-      "normalized_sha256": "7926a21e8e37978056d9f85fcfb6c52092e6912b9ec2276c648ea8ab94827b06"
+      "sha256": "aa01b5c1c57f999eb81e287ee10af1205d3966b83719c7390fa718fccf0a0adb",
+      "size": 24505,
+      "normalized_sha256": "aa01b5c1c57f999eb81e287ee10af1205d3966b83719c7390fa718fccf0a0adb"
     },
     "scripts/package-local-docs.cjs": {
       "role": "index",

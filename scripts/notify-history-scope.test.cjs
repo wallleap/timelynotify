@@ -31,22 +31,30 @@ function fixture(t) {
     '../common/Constant': { DOMAIN: 0 }, '../model/NotifyMessage': model, '../utils/NotifyIdentity': identity
   });
   const db = new DatabaseSync(':memory:'); db.exec(cache.SQL_CREATE_MSG); t.after(() => db.close());
-  const state = { closed: 0, queries: [], fail: '', unavailable: false, sourceHold: null, notices: [],
+  const state = { closed: 0, queries: [], fail: '', failSql: () => false, failKind: '', failAtRow: 0,
+    queryHold: null, unavailable: false, sourceHold: null, notices: [],
     searchSchedules: 0, countRefreshes: 0 };
   cache.MessageCacheStore.getStore = async () => state.unavailable ? null : {
     querySql: async (sql, args = []) => {
       state.queries.push(sql);
       const isSource = sql.startsWith('SELECT DISTINCT device_key');
       if (isSource && state.sourceHold) await state.sourceHold;
-      const failure = isSource ? state.fail : '';
+      const failure = state.failSql(sql) ? state.failKind : isSource ? state.fail : '';
+      if (state.queryHold?.match(sql)) await state.queryHold.promise;
       if (failure === 'query') throw new Error('query fixture');
       const rows = db.prepare(sql).all(...args); let index = 0;
       return {
         goToFirstRow: () => { if (failure === 'first') throw new Error('first fixture'); return rows.length > 0; },
         goToNextRow: () => { if (failure === 'next') throw new Error('next fixture'); return ++index < rows.length; },
         getColumnIndex: name => name,
-        getString: name => { if (failure === 'field') throw new Error('field fixture'); return rows[index][name]; },
-        getLong: name => rows[index][name],
+        getString: name => {
+          if (failure === 'field' && index >= state.failAtRow) throw new Error('field fixture');
+          return rows[index][name];
+        },
+        getLong: name => {
+          if (failure === 'field' && index >= state.failAtRow) throw new Error('field fixture');
+          return rows[index][name];
+        },
         close: () => { state.closed++; if (failure === 'close') throw new Error('close fixture'); }
       };
     },
@@ -65,7 +73,8 @@ function fixture(t) {
   const names = ['getAllDeviceKeys', 'getAllRegisteredServers', 'getCurrentHistoryKeys', 'getVisibleHistoryKeys',
     'refreshVisibleAfterSyncPage', 'fetchSearchPage', 'applySearchPage', 'parseDeletePairs',
     'deleteManualIdsWhileSyncPaused', 'updateSyncErrorPresentation', 'needGuideToConfig',
-    'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection'];
+    'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection',
+    'presentListReadFailure', 'loadMoreInGroup'];
   const methods = names.map(name => {
     const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
       viewSource.indexOf(`  private async ${name}(`);
@@ -81,6 +90,7 @@ function fixture(t) {
   });
   const view = new View(); Object.assign(view, {
     viewAll: true, storedHistoryKeys: [], historyScopeReady: false, historyScopeReadFailed: false,
+    listReadFailed: false, groupLoadingMore: new Set(),
     loadSeq: 1, pageRefreshInFlight: false, pageRefreshPending: false, flatLoadedLimit: 2,
     syncRevision: 1, displayedSyncRevision: -1, groupEnabled: false, messages: [], groupTotals: new Map(),
     selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
@@ -271,4 +281,137 @@ test('已删除服务的解密失败历史只清本地，不使用其它当前�
   assert.equal(result.remoteFailed, 0);
   assert.equal(result.deletedIds.length, 1);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 0);
+});
+
+// 独立命中真实 SQL 阶段，避免只测试第一条查询失败而漏掉部分结果的交付。
+const groupKeysSql = sql => sql.startsWith('SELECT DISTINCT group_key');
+const groupMessageSql = sql => sql.startsWith('SELECT *') && sql.includes('AND group_key=?') && !sql.includes('timestamp <');
+const groupCountSql = sql => sql.startsWith('SELECT COUNT(*) AS cnt');
+const totalsSql = sql => sql.startsWith('SELECT group_key, COUNT(*) AS cnt');
+const olderSql = sql => sql.includes('AND group_key=?') && sql.includes('timestamp <');
+
+for (const [stage, match, failures] of [
+  ['分组枚举', groupKeysSql, ['query', 'first', 'field', 'next', 'close']],
+  ['分组消息', groupMessageSql, ['query', 'first', 'field', 'next', 'close']],
+  ['分组计数', groupCountSql, ['query', 'first', 'field', 'close']]
+]) {
+  for (const failKind of failures) {
+    test(`${stage} ${failKind} 失败整份返回 null，已打开结果集均释放，重试正常`, async t => {
+      const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+      f.state.failSql = match; f.state.failKind = failKind;
+      assert.equal(await f.cache.loadAllGroupedLatest(['deleted'], 10), null);
+      assert.equal(f.state.closed, f.state.queries.length - (failKind === 'query' ? 1 : 0));
+      f.state.failKind = '';
+      const result = await f.cache.loadAllGroupedLatest(['deleted'], 10);
+      assert.equal(result.messages.length, 2); assert.equal(result.totals.get('g'), 2);
+    });
+  }
+}
+
+for (const [stage, match, run] of [
+  ['全部计数', totalsSql, f => f.cache.getAllGroupTotals(['deleted'])],
+  ['组内分页', olderSql, f => f.cache.loadAllGroupOlder(['deleted'], 'g',
+    { id: 99, timestamp: 99, deviceKey: 'deleted' }, 10)]
+]) {
+  for (const failKind of ['query', 'first', 'field', 'next', 'close']) {
+    test(`${stage} ${failKind} 不交付空或部分结果，并释放结果集`, async t => {
+      const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+      f.state.failSql = match; f.state.failKind = failKind;
+      assert.equal(await run(f), null);
+      assert.equal(f.state.closed, failKind === 'query' ? 0 : 1);
+      f.state.failKind = '';
+      assert.ok(await run(f));
+    });
+  }
+}
+
+test('计数读到第二个组才失败也不返回第一个组的部分计数', async t => {
+  const f = fixture(t); f.add('deleted', 1, 1, 0, 'a'); f.add('deleted', 2, 2, 0, 'b');
+  f.state.failSql = totalsSql; f.state.failKind = 'field'; f.state.failAtRow = 1;
+  assert.equal(await f.cache.getAllGroupTotals(['deleted']), null);
+  assert.equal(f.state.closed, 1);
+});
+
+test('数据库不可用返回 null；明确空来源及真正无消息分别保留正常空结果', async t => {
+  const f = fixture(t); f.state.unavailable = true;
+  assert.equal(await f.cache.loadAllGroupedLatest(['deleted'], 10), null);
+  assert.equal(await f.cache.getAllGroupTotals(['deleted']), null);
+  assert.equal(await f.cache.loadAllGroupOlder(['deleted'], 'g', { id: 99 }, 10), null);
+  assert.equal((await f.cache.loadAllGroupedLatest([], 10)).messages.length, 0);
+  assert.equal((await f.cache.getAllGroupTotals([])).size, 0);
+  assert.equal((await f.cache.loadAllGroupOlder([], 'g', { id: 99 }, 10)).length, 0);
+  f.state.unavailable = false;
+  assert.equal((await f.cache.loadAllGroupedLatest(['deleted'], 10)).messages.length, 0);
+  assert.equal((await f.cache.getAllGroupTotals(['deleted'])).size, 0);
+});
+
+for (const grouped of [true, false]) {
+  test(`${grouped ? '分组' : '平铺计数'}刷新失败保留快照，远端成功不清错误，重试及真正空库可提交`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+    f.view.groupEnabled = grouped;
+    await f.view.refreshVisibleAfterSyncPage(1);
+    const before = { messages: f.view.messages, totals: f.view.groupTotals,
+      count: f.view.totalCachedCount, revision: f.view.displayedSyncRevision };
+    f.state.failSql = grouped ? groupMessageSql : totalsSql; f.state.failKind = 'field';
+    f.view.syncRevision++;
+    await f.view.refreshVisibleAfterSyncPage(1);
+    assert.equal(f.view.messages, before.messages); assert.equal(f.view.groupTotals, before.totals);
+    assert.equal(f.view.totalCachedCount, before.count); assert.equal(f.view.displayedSyncRevision, before.revision);
+    assert.equal(f.view.listReadFailed, true); assert.equal(f.view.pageRefreshInFlight, false);
+    assert.deepEqual(f.state.notices, ['app.string.notify_load_failed_retry']);
+    f.view.updateSyncErrorPresentation();
+    assert.equal(f.view.errorMsg, 'app.string.notify_load_failed'); assert.equal(f.view.needGuideToConfig(), false);
+    f.state.failKind = ''; f.add('deleted', 3);
+    await f.view.refreshVisibleAfterSyncPage(1);
+    assert.equal(f.view.listReadFailed, false); assert.equal(f.view.errorMsg, '');
+    assert.equal(f.view.totalCachedCount, 3);
+    f.db.exec('DELETE FROM notify_message'); await f.view.refreshVisibleAfterSyncPage(1);
+    assert.equal(f.view.totalCachedCount, 0); assert.equal(f.view.messages.length, 0);
+  });
+}
+
+test('首次分组读取失败显示本地错误，不当作空库或配置指南', async t => {
+  const f = fixture(t); f.add('deleted', 1); f.view.groupEnabled = true;
+  f.state.failSql = groupKeysSql; f.state.failKind = 'query';
+  await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.messages.length, 0); assert.equal(f.view.listReadFailed, true);
+  f.view.updateSyncErrorPresentation();
+  assert.equal(f.view.errorMsg, 'app.string.notify_load_failed'); assert.equal(f.view.needGuideToConfig(), false);
+});
+
+test('刷新补回超过首屏的组历史失败，不截短原来已加载的历史', async t => {
+  const f = fixture(t); for (let id = 1; id <= 501; id++) f.add('deleted', id);
+  f.view.groupEnabled = true; await f.view.refreshVisibleAfterSyncPage(1);
+  await f.view.loadMoreInGroup('g'); assert.equal(f.view.messages.length, 501);
+  const before = f.view.messages;
+  f.state.failSql = olderSql; f.state.failKind = 'next';
+  await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.messages, before); assert.equal(f.view.messages.length, 501);
+  assert.equal(f.view.totalCachedCount, 501); assert.equal(f.view.listReadFailed, true);
+  f.state.failKind = ''; await f.view.refreshVisibleAfterSyncPage(1);
+  assert.equal(f.view.messages.length, 501); assert.equal(f.view.listReadFailed, false);
+});
+
+test('组内加载更多失败保留原页并解除忙状态，重试可继续读历史', async t => {
+  const f = fixture(t); for (let id = 1; id <= 501; id++) f.add('deleted', id);
+  f.view.groupEnabled = true; await f.view.refreshVisibleAfterSyncPage(1);
+  const before = f.view.messages; f.state.failSql = olderSql; f.state.failKind = 'field';
+  await f.view.loadMoreInGroup('g');
+  assert.equal(f.view.messages, before); assert.equal(f.view.groupLoadingMore.size, 0);
+  assert.deepEqual(f.state.notices, ['app.string.notify_load_failed_retry']);
+  f.state.failKind = ''; await f.view.loadMoreInGroup('g');
+  assert.equal(f.view.messages.length, 501); assert.equal(f.view.groupLoadingMore.size, 0);
+});
+
+test('旧分组失败期间切换服务并排队，旧失败不提示且最新范围仍正常加载', async t => {
+  const f = fixture(t); f.add('deleted', 1); f.add('no-key-history', 2); f.view.groupEnabled = true;
+  let release, entered; const started = new Promise(resolve => { entered = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  f.state.failSql = groupMessageSql; f.state.failKind = 'query';
+  f.state.queryHold = { match: sql => { if (!groupMessageSql(sql)) return false; entered(); return true; }, promise: hold };
+  const pending = f.view.refreshVisibleAfterSyncPage(1); await started;
+  f.view.loadSeq++; f.view.viewAll = false; f.manager.current = 1; f.view.groupEnabled = false;
+  await f.view.refreshVisibleAfterSyncPage(2); release(); await pending;
+  assert.deepEqual(Array.from(f.view.messages, m => m.deviceKey), ['no-key-history']);
+  assert.equal(f.view.listReadFailed, false); assert.deepEqual(f.state.notices, []);
 });

@@ -1066,16 +1066,18 @@ export class MessageCacheStore {
    * 跨多个 device_key 分组加载（"全部"视图模式）。
    * 与 loadGroupedLatest 逻辑一致，但 device_key 用 IN (...) 匹配多个服务器。
    * 不同服务器的相同 group_key 会被聚合到同一分组（UI 不标注来源）。
+   * null 表示数据库或任一读取阶段失败，不交付部分分组；正常空库返回空快照。
    */
-  static async loadAllGroupedLatest(deviceKeys: string[], perGroupLimit: number): Promise<GroupedLoadResult> {
-    const db = await MessageCacheStore.getStore();
+  static async loadAllGroupedLatest(deviceKeys: string[], perGroupLimit: number): Promise<GroupedLoadResult | null> {
     const emptyResult: GroupedLoadResult = {
       messages: [] as NotifyMessage[],
       totals: new Map<string, number>(),
     };
-    if (!db || deviceKeys.length === 0) {
+    if (deviceKeys.length === 0) {
       return emptyResult;
     }
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
     try {
       // 一次分组快照使用同一过期时刻，消息与计数不能在 TTL 边界采用不同条件。
       const now: number = Date.now();
@@ -1086,13 +1088,17 @@ export class MessageCacheStore {
       const keys: string[] = [];
       const rsKeys: relationalStore.ResultSet = await db.querySql(
         `SELECT DISTINCT group_key FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?)`, args);
-      if (rsKeys.goToFirstRow()) {
-        const idx: number = rsKeys.getColumnIndex('group_key');
-        do {
-          keys.push(rsKeys.getString(idx));
-        } while (rsKeys.goToNextRow());
+      try {
+        if (rsKeys.goToFirstRow()) {
+          const idx: number = rsKeys.getColumnIndex('group_key');
+          do {
+            keys.push(rsKeys.getString(idx));
+          } while (rsKeys.goToNextRow());
+        }
+      } finally {
+        // 分组枚举失败也释放；任何阶段失败都不交付部分消息/计数。
+        rsKeys.close();
       }
-      rsKeys.close();
       if (keys.length === 0) {
         return emptyResult;
       }
@@ -1109,12 +1115,15 @@ export class MessageCacheStore {
           `SELECT * FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=? ` +
           `ORDER BY timestamp DESC, id DESC, device_key DESC LIMIT ?`,
           msgArgs);
-        if (rs.goToFirstRow()) {
-          do {
-            all.push(rowToMessage(rs));
-          } while (rs.goToNextRow());
+        try {
+          if (rs.goToFirstRow()) {
+            do {
+              all.push(rowToMessage(rs));
+            } while (rs.goToNextRow());
+          }
+        } finally {
+          rs.close();
         }
-        rs.close();
         // 该 group_key 总数（跨所有 device_key）
         const cntArgs: Array<string | number> = [...deviceKeys, now];
         cntArgs.push(gk);
@@ -1122,10 +1131,13 @@ export class MessageCacheStore {
           `SELECT COUNT(*) AS cnt FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) AND group_key=?`,
           cntArgs);
         let cnt: number = 0;
-        if (rsCnt.goToFirstRow()) {
-          cnt = rsCnt.getLong(rsCnt.getColumnIndex('cnt'));
+        try {
+          if (rsCnt.goToFirstRow()) {
+            cnt = rsCnt.getLong(rsCnt.getColumnIndex('cnt'));
+          }
+        } finally {
+          rsCnt.close();
         }
-        rsCnt.close();
         totals.set(gk, cnt);
       }
 
@@ -1139,32 +1151,37 @@ export class MessageCacheStore {
       return { messages: all, totals };
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'loadAllGroupedLatest 失败：%{public}s', formatError(err));
-      return emptyResult;
+      return null;
     }
   }
 
-  /** 跨多个 device_key 查询所有 group_key 的真实总数（"全部"视图模式下徽标刷新用） */
-  static async getAllGroupTotals(deviceKeys: string[]): Promise<Map<string, number>> {
+  /** 跨来源真实计数；读取失败返回 null，不能把零计数或部分组计数当作成功。 */
+  static async getAllGroupTotals(deviceKeys: string[]): Promise<Map<string, number> | null> {
     const totals: Map<string, number> = new Map<string, number>();
-    const db = await MessageCacheStore.getStore();
-    if (!db || deviceKeys.length === 0) {
+    if (deviceKeys.length === 0) {
       return totals;
     }
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
       const sql: string =
         `SELECT group_key, COUNT(*) AS cnt FROM ${TABLE_MSG} WHERE device_key IN (${placeholders}) AND (expires_at=0 OR expires_at>?) GROUP BY group_key`;
       const rs: relationalStore.ResultSet = await db.querySql(sql, [...deviceKeys, Date.now()]);
-      if (rs.goToFirstRow()) {
-        const keyIdx: number = rs.getColumnIndex('group_key');
-        const cntIdx: number = rs.getColumnIndex('cnt');
-        do {
-          totals.set(rs.getString(keyIdx), rs.getLong(cntIdx));
-        } while (rs.goToNextRow());
+      try {
+        if (rs.goToFirstRow()) {
+          const keyIdx: number = rs.getColumnIndex('group_key');
+          const cntIdx: number = rs.getColumnIndex('cnt');
+          do {
+            totals.set(rs.getString(keyIdx), rs.getLong(cntIdx));
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        rs.close();
       }
-      rs.close();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'getAllGroupTotals 失败：%{public}s', formatError(err));
+      return null;
     }
     return totals;
   }
@@ -1411,13 +1428,15 @@ export class MessageCacheStore {
   /**
    * 跨多个历史命名空间按 (timestamp,id,device_key) 全序加载更旧的组内通知。
    * 单独用 id 作游标会漏掉其它服务器上数字 id 相同或更大的旧通知。
+   * null 表示读取失败；正常没有更旧消息时返回空数组。
    */
   static async loadAllGroupOlder(deviceKeys: string[], groupKey: string,
-    before: NotifyMessage, limit: number): Promise<NotifyMessage[]> {
-    const db = await MessageCacheStore.getStore();
-    if (!db || deviceKeys.length === 0 || before.id <= 0) {
+    before: NotifyMessage, limit: number): Promise<NotifyMessage[] | null> {
+    if (deviceKeys.length === 0 || before.id <= 0) {
       return [];
     }
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
     const list: NotifyMessage[] = [];
     try {
       const placeholders: string = deviceKeys.map(() => '?').join(',');
@@ -1436,14 +1455,18 @@ export class MessageCacheStore {
         `(timestamp = ? AND id = ? AND device_key < ?)) ` +
         `ORDER BY timestamp DESC, id DESC, device_key DESC LIMIT ?`;
       const rs: relationalStore.ResultSet = await db.querySql(sql, args);
-      if (rs.goToFirstRow()) {
-        do {
-          list.push(rowToMessage(rs));
-        } while (rs.goToNextRow());
+      try {
+        if (rs.goToFirstRow()) {
+          do {
+            list.push(rowToMessage(rs));
+          } while (rs.goToNextRow());
+        }
+      } finally {
+        rs.close();
       }
-      rs.close();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'loadAllGroupOlder 失败：%{public}s', formatError(err));
+      return null;
     }
     return list;
   }

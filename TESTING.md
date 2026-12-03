@@ -107,6 +107,8 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 `scripts/notify-history-scope.test.cjs` 在独立内存 SQLite 上执行真实建表、模型及来源/列表查询，并提取页面刷新、搜索、选择和删除方法。覆盖删除服务、无 Key、旧实例、未知来源、跨来源同 ID、过期过滤、分页、失败重试、读取期间切换及本地清空；同时验证远端候选仍只取现有配置。所有数据虚构，不打开应用数据库，不替代 HarmonyOS RDB 真机耗时或 ArkUI 视觉验证。
 
+页面使用的 `loadAllGroupedLatest()`、`getAllGroupTotals()` 和 `loadAllGroupOlder()` 在数据库不可用、查询、字段读取、游标移动或结果集关闭失败时返回 `null`，不交付空或部分消息／计数；明确空来源及正常无消息仍返回空结果。各已打开结果集在 `finally` 中释放。分组首屏、平铺计数或刷新补回任一组历史失败时，页面保留原消息、计数、分页深度及已吸收的同步版本，显示本地读取错误；远端同步成功不清除此错误，整份快照重试成功才恢复。组内加载更多失败保留原页、提示重试并解除忙状态；旧代次、范围或模式的失败不污染新列表，排队的新刷新仍会执行。测试按真实 SQL 阶段注入上述故障，覆盖第二组计数失败及 501 条组历史的刷新／分页保护。旧的未使用单来源查询未在本项调整。
+
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/notify-history-scope.test.cjs scripts/selected-export.test.cjs

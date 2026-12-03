@@ -288,6 +288,8 @@ export struct NotifyView {
   private historyScopeReady: boolean = false;
   // 来源读取失败保留已交付范围并提示，不用不完整配置列表伪装成全部通知。
   private historyScopeReadFailed: boolean = false;
+  // 消息或计数读取失败与真正空库分开，远端同步成功不能清除本地读取错误。
+  private listReadFailed: boolean = false;
   // 刷新时保持已浏览的平铺历史深度，避免同步新消息后把旧页截掉。
   private flatLoadedLimit: number = FLAT_PAGE_SIZE;
   private loadQueued: boolean = false;
@@ -3187,7 +3189,7 @@ export struct NotifyView {
 
   private needGuideToConfig(): boolean {
     return !this.loading && !this.hasClientToken && this.errorMsg.length > 0 &&
-      !(this.viewAll && this.historyScopeReadFailed);
+      !(this.viewAll && this.historyScopeReadFailed) && !this.listReadFailed;
   }
 
   // ====== 多选模式控制 ======
@@ -3329,7 +3331,7 @@ export struct NotifyView {
   }
 
   private updateSyncErrorPresentation(): void {
-    if (this.viewAll && this.historyScopeReadFailed) {
+    if (this.listReadFailed || this.viewAll && this.historyScopeReadFailed) {
       this.errorMsg = this.resourceText($r('app.string.notify_load_failed'));
       return;
     }
@@ -3937,7 +3939,19 @@ export struct NotifyView {
     return Array.from(new Set<string>(keys)).sort();
   }
 
-  /** 多服务逐页提交后合并列表查询；代际变化时不把旧服务结果写回当前页面。 */
+  /** 本地列表读取失败保留已交付快照，提示只属于当前代次、范围与展示模式。 */
+  private presentListReadFailure(seq: number, grouped: boolean, keys: string[]): void {
+    // 迟到的旧范围/旧模式失败不能污染当前列表或弹出旧提示。
+    if (seq !== this.loadSeq || grouped !== this.groupEnabled ||
+      JSON.stringify(keys) !== JSON.stringify(this.getVisibleHistoryKeys())) return;
+    if (!this.listReadFailed && this.messages.length > 0) {
+      showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+    }
+    this.listReadFailed = true;
+    this.errorMsg = this.resourceText($r('app.string.notify_load_failed'));
+  }
+
+  /** 完整消息和计数都成功后才替换页面快照；失败保留原列表及历史深度。 */
   private async refreshVisibleAfterSyncPage(expectedSeq: number, deletedIds: string[] | null = null): Promise<void> {
     if (this.pageRefreshInFlight) {
       this.pageRefreshPending = true;
@@ -4006,6 +4020,11 @@ export struct NotifyView {
           // 先取每组最新 500 条，再补回用户已加载的组内历史深度；同步刷新不能把追加的页抹掉。
           // 删除刷新只读各组最新一条及真实总数，缺少的历史由下方分页查询补齐。
           const refreshed = await MessageCacheStore.loadAllGroupedLatest(keys, retained === null ? 500 : 1);
+          if (refreshed === null) {
+            if (this.pageRefreshPending) { expectedSeq = -1; continue; }
+            this.presentListReadFailure(seq, grouped, keys);
+            return;
+          }
           totals = refreshed.totals;
           messages = refreshed.messages;
           if (retained !== null) {
@@ -4030,6 +4049,8 @@ export struct NotifyView {
             }
           }
           const loadedKeys: string[] = [];
+          // 刷新补回任一组历史失败时，整份候选作废，不能缩短已经加载的列表。
+          let historyFailed: boolean = false;
           loadedCounts.forEach((_count: number, groupKey: string) => loadedKeys.push(groupKey));
           for (let i = 0; i < loadedKeys.length; i++) {
             const groupKey: string = loadedKeys[i];
@@ -4043,14 +4064,26 @@ export struct NotifyView {
               (loadedCounts.get(groupKey) ?? 0) + Math.max(0, total - previousTotal));
             const extraCount: number = targetCount - (latestCounts.get(groupKey) ?? 0);
             if (extraCount > 0) {
-              const older: NotifyMessage[] =
+              const older: NotifyMessage[] | null =
                 await MessageCacheStore.loadAllGroupOlder(keys, groupKey, oldest, extraCount);
+              if (older === null) { historyFailed = true; break; }
               messages = messages.concat(older);
             }
           }
+          if (historyFailed) {
+            if (this.pageRefreshPending) { expectedSeq = -1; continue; }
+            this.presentListReadFailure(seq, grouped, keys);
+            return;
+          }
           messages.sort(compareNotifyOrder);
         } else {
-          totals = await MessageCacheStore.getAllGroupTotals(keys);
+          const refreshedTotals: Map<string, number> | null = await MessageCacheStore.getAllGroupTotals(keys);
+          if (refreshedTotals === null) {
+            if (this.pageRefreshPending) { expectedSeq = -1; continue; }
+            this.presentListReadFailure(seq, grouped, keys);
+            return;
+          }
+          totals = refreshedTotals;
           let latestTotal: number = 0;
           totals.forEach((count: number) => latestTotal += count);
           // 新同步的通知位于顶部；增大读取深度以保住用户已经翻到的历史页。
@@ -4067,6 +4100,8 @@ export struct NotifyView {
             flatMessages = await MessageCacheStore.loadAllFlatLatest(keys, requestedFlatLimit);
           }
           if (flatMessages === null) {
+            if (this.pageRefreshPending) { expectedSeq = -1; continue; }
+            this.presentListReadFailure(seq, grouped, keys);
             return;
           }
           messages = flatMessages;
@@ -4076,6 +4111,8 @@ export struct NotifyView {
           continue;
         }
         if (seq === this.loadSeq && grouped === this.groupEnabled) {
+          if (this.listReadFailed) this.errorMsg = '';
+          this.listReadFailed = false;
           this.displayedSyncRevision = revision;
           this.messages = messages;
           this.groupTotals = totals;
@@ -4282,8 +4319,12 @@ export struct NotifyView {
     this.groupLoadingMore = new Set<string>(this.groupLoadingMore).add(groupKey);
     try {
       const PAGE_SIZE: number = 500;
-      const older: NotifyMessage[] = await MessageCacheStore.loadAllGroupOlder(keys, groupKey, oldest, PAGE_SIZE);
+      const older: NotifyMessage[] | null = await MessageCacheStore.loadAllGroupOlder(keys, groupKey, oldest, PAGE_SIZE);
       if (seq !== this.loadSeq || !this.groupEnabled || keys.join('|') !== this.getVisibleHistoryKeys().join('|')) {
+        return;
+      }
+      if (older === null) {
+        showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
         return;
       }
       if (older.length > 0) {
