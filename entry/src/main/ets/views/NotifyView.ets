@@ -222,6 +222,8 @@ export struct NotifyView {
   private selectedGroupCountRevision: number = -1;
   // 选择变化、退出多选及离页后，旧计数查询不能覆盖当前会话。
   private selectedGroupCountGeneration: number = 0;
+  // 相同选择的连续列表刷新也只接收最新一次有效身份核验。
+  private selectedIdentityRefreshGeneration: number = 0;
   // 会话边界及单条手动选择使在途批量选择失效；不同组可独立合并。
   private selectionActionGeneration: number = 0;
   // 较新的全选覆盖旧组操作，同组请求则仅交付最后一次明确意图。
@@ -3439,6 +3441,37 @@ export struct NotifyView {
     }
   }
 
+  /** 列表完整刷新后剔除失效选择；失败保留原值，新选择或新会话绝不被旧查询覆盖。 */
+  private async reconcileSelectedIdsAfterRefresh(): Promise<void> {
+    const readGeneration: number = ++this.selectedIdentityRefreshGeneration;
+    if (!this.holdingHandViewMounted || !this.indexPageVisible || this.homeTabIndex !== 0 ||
+      !this.isEditing || this.selectedIds.length === 0) return;
+    const seq: number = this.loadSeq;
+    const revision: number = this.syncRevision;
+    const generation: number = this.selectionActionGeneration;
+    const request: number = this.selectionRequestSequence;
+    const ids: string[] = this.selectedIds.slice();
+    const keys: string[] = this.getVisibleHistoryKeys().slice();
+    try {
+      const valid: string[] | null = await MessageCacheStore.getSelectedIdentities(keys, ids);
+      if (valid === null || readGeneration !== this.selectedIdentityRefreshGeneration ||
+        seq !== this.loadSeq || revision !== this.syncRevision || generation !== this.selectionActionGeneration ||
+        request !== this.selectionRequestSequence || !this.holdingHandViewMounted ||
+        !this.indexPageVisible || this.homeTabIndex !== 0 || !this.isEditing ||
+        JSON.stringify(ids) !== JSON.stringify(this.selectedIds) ||
+        JSON.stringify(keys) !== JSON.stringify(this.getVisibleHistoryKeys())) return;
+      if (JSON.stringify(valid) === JSON.stringify(ids)) return;
+      // 自动修正同样是选择变化，废弃此前批量选择与删除 UI 收尾；已确认的删除目标保持原快照。
+      this.selectionActionGeneration++;
+      this.selectionRequestSequence++;
+      this.selectedIds = valid;
+    } catch (err) {
+      // 核验失败不等于全部失效；不得清空选择或交付部分身份。
+      hilog.warn(DOMAIN, TAG, 'reconcileSelectedIdsAfterRefresh 失败：%{public}s',
+        err instanceof Error ? err.message : String(err));
+    }
+  }
+
   /** selectedIds 变化时异步刷新各 group 的真实选中计数。 */
   private onSelectedIdsChanged(): void {
     this.refreshSelectedGroupCounts();
@@ -4280,7 +4313,10 @@ export struct NotifyView {
           this.totalCachedCount = total;
           // 列表完整交付后才补查已选计数；旧版本刷新不能替新版本发起查询。
           // 计数查询独立于列表门禁，失败不撤销已成功的列表快照。
-          if (revision === this.syncRevision) this.refreshSelectedGroupCounts();
+          if (revision === this.syncRevision) {
+            this.reconcileSelectedIdsAfterRefresh();
+            this.refreshSelectedGroupCounts();
+          }
           if (!grouped) {
             // 若加载更多与刷新重叠，下一轮以较深的分页限额重新读取，防止旧快照覆盖新页。
             if (this.flatLoadedLimit > requestedFlatLimit) {

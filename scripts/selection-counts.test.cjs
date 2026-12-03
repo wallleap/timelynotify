@@ -20,12 +20,19 @@ function method(name, optional = false) {
 /** 可控 resolve/reject 让新旧查询以任意顺序完成。 */
 function fixture() {
   const pending = [];
-  const listState = { totals: new Map([['history', 2]]), messages: [], failed: false, hold: null };
+  const identityPending = [];
+  const barProps = [];
+  const listState = { totals: new Map([['history', 2]]), messages: [], failed: false, hold: null, deferIdentities: false, allIds: [] };
   const names = ['refreshSelectedGroupCounts', 'onSelectedIdsChanged', 'onIsEditingChanged',
-    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts', 'refreshVisibleAfterSyncPage', 'presentListReadFailure'];
+    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts', 'refreshVisibleAfterSyncPage', 'presentListReadFailure', 'reconcileSelectedIdsAfterRefresh', 'editActionBar',
+    'toggleAllSelection', 'canApplySelectionAction'];
   const code = `class Harness { ${names.map(name => method(name)).join('\n')}
     ${method('invalidateSelectedGroupCounts', true)} }; exports.Harness = Harness;`;
-  const module = { exports: {}, MessageCacheStore: { getSelectedGroupCounts: (keys, ids) =>
+  const module = { exports: {}, NotifyEditActionBar: props => barProps.push(props), MessageCacheStore: {
+      getSelectedIdentities: (keys, ids) => listState.deferIdentities
+        ? new Promise((resolve, reject) => identityPending.push({ keys, ids, resolve, reject })) : Promise.resolve(ids.slice()),
+      getAllIdentities: async () => listState.allIds.slice(),
+      getSelectedGroupCounts: (keys, ids) =>
     new Promise((resolve, reject) => { pending.push({ keys, ids, resolve, reject }); }),
       getAllGroupTotals: async () => { if (listState.hold) await listState.hold; return listState.failed ? null : listState.totals; },
       loadAllFlatLatest: async () => listState.messages,
@@ -38,7 +45,8 @@ function fixture() {
   } }).outputText, module);
   const view = new module.exports.Harness();
   Object.assign(view, { selectedIds: ['test-id-1'], selectedGroupCounts: new Map([['previous', 1]]),
-    selectedGroupCountGeneration: 0, selectionActionGeneration: 0, selectionRequestSequence: 0,
+    selectedGroupCountGeneration: 0, selectedIdentityRefreshGeneration: 0,
+    selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
     selectedGroupCountsKnown: false, selectedGroupCountIds: '', selectedGroupCountKeys: '',
     selectedGroupCountRevision: -1, syncRevision: 1, displayedSyncRevision: -1,
     viewAll: false, groupEnabled: false, pageRefreshInFlight: false, pageRefreshPending: false,
@@ -49,7 +57,7 @@ function fixture() {
     cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},
     stopSearchScrollSampling() {}, searchSeq: 0, searchBackTimer: -1, searchTimer: -1,
     groupSwitchTimer: -1, scrollToBottomTimer: -1 });
-  return { view, pending, listState, run: () => view.refreshSelectedGroupCounts() };
+  return { view, pending, listState, identityPending, barProps, run: () => view.refreshSelectedGroupCounts() };
 }
 
 test('旧计数后返回时不能覆盖较新选择的结果', async () => {
@@ -416,3 +424,83 @@ for (const inactive of ['editing', 'page', 'tab', 'mounted', 'selection']) {
     assert.equal(f.pending.length, 0);
   });
 }
+
+
+for (const grouped of [false, true]) {
+  test(`${grouped ? '分组' : '平铺'}列表成功刷新后移除失效选择，实际底栏与全选恢复一致`, async () => {
+    const f = fixture(); f.view.groupEnabled = grouped; f.listState.deferIdentities = true;
+    f.view.selectedIds = ['kept', 'deleted', 'expired'];
+    f.listState.totals = new Map([['history', 3]]);
+    await f.view.refreshVisibleAfterSyncPage(0);
+    assert.equal(f.identityPending.length, 1);
+    f.identityPending[0].resolve(['kept']); await settleCount();
+    assert.deepEqual(Array.from(f.view.selectedIds), ['kept']);
+    assert.equal(f.view.isEditing, true);
+    assert.equal(f.view.selectionActionGeneration, 1);
+    assert.equal(f.view.selectionRequestSequence, 1);
+    f.view.editActionBar();
+    assert.equal(f.barProps.at(-1).selectedCount, 1);
+    assert.equal(f.barProps.at(-1).messageCount, 3);
+    // 修正后原来的 3 个残留 ID 不再把“全选”误导为取消。
+    f.listState.allIds = ['kept', 'new-2', 'new-3'];
+    await f.view.toggleAllSelection();
+    assert.deepEqual(Array.from(f.view.selectedIds), ['kept', 'new-2', 'new-3']);
+    f.pending[0].resolve(new Map()); await settleCount();
+  });
+}
+
+for (const failure of ['null', 'throw']) {
+  test(`有效身份核验 ${failure} 保留全部原选择且支持重试`, async () => {
+    const f = fixture(); f.listState.deferIdentities = true;
+    f.view.selectedIds = ['kept', 'gone'];
+    const first = f.view.reconcileSelectedIdsAfterRefresh();
+    if (failure === 'null') f.identityPending[0].resolve(null);
+    else f.identityPending[0].reject(new Error('test-read-failed'));
+    await first;
+    assert.deepEqual(f.view.selectedIds, ['kept', 'gone']);
+    assert.equal(f.view.selectionRequestSequence, 0);
+    const retry = f.view.reconcileSelectedIdsAfterRefresh();
+    f.identityPending[1].resolve(['kept']); await retry;
+    assert.deepEqual(Array.from(f.view.selectedIds), ['kept']);
+  });
+}
+
+for (const change of ['ids', 'intent', 'scope', 'revision', 'load', 'session', 'page', 'tab', 'mounted']) {
+  test(`核验等待期间 ${change} 改变时，旧结果不得清理选择`, async () => {
+    const f = fixture(); f.listState.deferIdentities = true;
+    const old = f.view.reconcileSelectedIdsAfterRefresh();
+    if (change === 'ids') f.view.selectedIds = ['new-choice'];
+    if (change === 'intent') f.view.selectionRequestSequence++;
+    if (change === 'scope') f.view.keys = ['other-source'];
+    if (change === 'revision') f.view.syncRevision++;
+    if (change === 'load') f.view.loadSeq++;
+    if (change === 'session') { f.view.exitEditMode(); f.view.enterEditMode(); f.view.selectedIds = ['test-id-1']; }
+    if (change === 'page') { f.view.indexPageVisible = false; f.view.onPageVisibleChanged(); f.view.indexPageVisible = true; }
+    if (change === 'tab') f.view.homeTabIndex = 1;
+    if (change === 'mounted') f.view.aboutToDisappear();
+    const before = f.view.selectedIds.slice();
+    f.identityPending[0].resolve([]); await old;
+    assert.deepEqual(Array.from(f.view.selectedIds), before);
+    assert.deepEqual(f.identityPending[0].ids, ['test-id-1']);
+  });
+}
+
+test('相同快照的核验也只交付最新请求，正常空结果保留多选模式', async () => {
+  const f = fixture(); f.listState.deferIdentities = true;
+  const old = f.view.reconcileSelectedIdsAfterRefresh();
+  const latest = f.view.reconcileSelectedIdsAfterRefresh();
+  f.identityPending[1].resolve(['test-id-1']); await latest;
+  f.identityPending[0].resolve([]); await old;
+  assert.deepEqual(Array.from(f.view.selectedIds), ['test-id-1']);
+  const clear = f.view.reconcileSelectedIdsAfterRefresh();
+  f.identityPending[2].resolve([]); await clear;
+  assert.equal(f.view.selectedIds.length, 0);
+  assert.equal(f.view.isEditing, true);
+});
+
+test('列表读取失败不触发有效身份核验', async () => {
+  const f = fixture(); f.listState.deferIdentities = true; f.listState.failed = true;
+  await f.view.refreshVisibleAfterSyncPage(0);
+  assert.equal(f.identityPending.length, 0);
+  assert.deepEqual(f.view.selectedIds, ['test-id-1']);
+});

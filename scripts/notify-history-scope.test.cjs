@@ -82,7 +82,8 @@ function fixture(t) {
     'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction', 'deleteManualIds', 'finishManualDeletion',
     'captureManualDeleteRequest', 'isManualDeleteUiCurrent', 'isManualDeleteConfirmationCurrent',
     'confirmDeleteAll', 'confirmDeleteGroup', 'confirmDeleteSelected', 'confirmDeleteOne',
-    'toggleSelect', 'setSelected', 'enterEditMode', 'exitEditMode', 'openMessageDetail'];
+    'toggleSelect', 'setSelected', 'enterEditMode', 'exitEditMode', 'openMessageDetail',
+    'reconcileSelectedIdsAfterRefresh'];
   const methods = names.map(name => {
     const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
       viewSource.indexOf(`  private async ${name}(`);
@@ -109,6 +110,7 @@ function fixture(t) {
     listReadFailed: false, groupLoadingMore: new Set(),
     loadSeq: 1, pageRefreshInFlight: false, pageRefreshPending: false, flatLoadedLimit: 2,
     syncRevision: 1, displayedSyncRevision: -1, groupEnabled: false, messages: [], groupTotals: new Map(),
+    selectedIdentityRefreshGeneration: 0,
     selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
     selectionGroupRequests: new Map(), selectedIds: [], isEditing: true,
     expandedGroups: [], selectedMessage: null, showDetail: false, detailPresentationGeneration: 0,
@@ -122,6 +124,7 @@ function fixture(t) {
     getUIContext: () => ({}), resourceText: res => res.id,
     formatResourceText: res => res.id, invalidateSelectedGroupCounts() {},
     isSearchPreviewVisible() { return this.searchActive; },
+    reconcileSelectedIdsAfterRefresh() {},
     refreshSelectedGroupCounts: () => { state.countRefreshes++; },
     scheduleSearch() { state.searchSchedules++; this.searchSeq++; }, finishSearchAutoScroll() {}
   });
@@ -801,3 +804,38 @@ for (const reopened of [false, true]) {
     assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
   });
 }
+
+
+test('真实身份核验修正选择后，旧的未确认删除不能启动', async t => {
+  const f = await snapshotFixture(t);
+  f.view.selectedIds = [f.aIdentity];
+  const answer = openDeleteConfirmation(f, 'selected');
+  f.db.prepare('UPDATE notify_message SET expires_at=1 WHERE device_key=?').run(f.a);
+  f.view.reconcileSelectedIdsAfterRefresh = Object.getPrototypeOf(f.view).reconcileSelectedIdsAfterRefresh;
+  await f.view.reconcileSelectedIdsAfterRefresh();
+  assert.equal(f.view.selectedIds.length, 0);
+  answer.resolve(true); await new Promise(setImmediate);
+  assert.equal(f.state.syncStarts, 0);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM notify_message').get().n, 2);
+});
+
+test('真实核验在已确认删除等待期间修正选择，不改变原目标且旧收尾不退出编辑', async t => {
+  const f = await snapshotFixture(t); f.view.selectedIds = [f.aIdentity];
+  const request = f.view.captureManualDeleteRequest([f.aIdentity], null, 1);
+  const hold = deferred(); f.state.syncHold = hold.promise;
+  const deleting = f.view.deleteManualIds(request.ids, null, request);
+  assert.equal(f.state.syncStarts, 1);
+  f.db.prepare('UPDATE notify_message SET expires_at=1 WHERE device_key=?').run(f.a);
+  f.view.reconcileSelectedIdsAfterRefresh = Object.getPrototypeOf(f.view).reconcileSelectedIdsAfterRefresh;
+  await f.view.refreshVisibleAfterSyncPage(f.view.loadSeq); await new Promise(setImmediate);
+  assert.equal(f.view.selectedIds.length, 0);
+  assert.deepEqual(Array.from(request.ids), [f.aIdentity]);
+  hold.resolve(); const result = await deleting;
+  assert.ok(f.calls.some(call => call[0] === 'delete' && call[1] === 'active'));
+  assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+  await f.view.finishManualDeletion(result, {}, request);
+  assert.equal(f.view.isEditing, true);
+  assert.equal(f.view.selectedIds.length, 0);
+  assert.deepEqual(f.state.notices, []);
+});

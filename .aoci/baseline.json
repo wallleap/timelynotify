@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-03T15:06:58Z",
+  "updated_at": "2026-12-03T15:23:02Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "60fc4b6bd6c824d07ceab8019bcca9701286b5ae8aab734226414dd6b7c29c22",
-      "size": 20546,
-      "normalized_sha256": "60fc4b6bd6c824d07ceab8019bcca9701286b5ae8aab734226414dd6b7c29c22"
+      "sha256": "4d93bdc482c55c936cb24fcf348dc34c37dee372442667af579d752457790502",
+      "size": 22403,
+      "normalized_sha256": "4d93bdc482c55c936cb24fcf348dc34c37dee372442667af579d752457790502"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "de3540629bdf1b786a361d1834b3ae1d9038a01bea4ce1616db1d8780505fd95",
-      "size": 70925,
-      "normalized_sha256": "de3540629bdf1b786a361d1834b3ae1d9038a01bea4ce1616db1d8780505fd95"
+      "sha256": "f97be7b24a6376368a6a4180ec8fcbe79515bc9fcc4836760ed9ec04083e859a",
+      "size": 70944,
+      "normalized_sha256": "f97be7b24a6376368a6a4180ec8fcbe79515bc9fcc4836760ed9ec04083e859a"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -824,9 +824,9 @@
     },
     "entry/src/main/ets/services/MessageCacheStore.ets": {
       "role": "index",
-      "sha256": "d44c977367d6b5cd026e5743d482747650ef0c2c460f1d250988a16d350c6d72",
-      "size": 64612,
-      "normalized_sha256": "d44c977367d6b5cd026e5743d482747650ef0c2c460f1d250988a16d350c6d72"
+      "sha256": "aa597b1ffd350b7afd2deae4d923c5447055abe9105fecd2e4203a3c149dc808",
+      "size": 67561,
+      "normalized_sha256": "aa597b1ffd350b7afd2deae4d923c5447055abe9105fecd2e4203a3c149dc808"
     },
     "entry/src/main/ets/services/MessageCryptoService.ets": {
       "role": "index",
@@ -920,9 +920,9 @@
     },
     "entry/src/main/ets/views/NotifyView.ets": {
       "role": "index",
-      "sha256": "1e4a740f84e2fb79e8ead456e09435a6e644a2111cc5c8b83fff099f91be5ae5",
-      "size": 205984,
-      "normalized_sha256": "1e4a740f84e2fb79e8ead456e09435a6e644a2111cc5c8b83fff099f91be5ae5"
+      "sha256": "d57974f468c26fde9178f457dfae901a8a67d267f069bd92274421f9c9754889",
+      "size": 208155,
+      "normalized_sha256": "d57974f468c26fde9178f457dfae901a8a67d267f069bd92274421f9c9754889"
     },
     "entry/src/main/ets/views/ServerView.ets": {
       "role": "index",
@@ -1801,9 +1801,9 @@
     },
     "scripts/notify-history-scope.test.cjs": {
       "role": "index",
-      "sha256": "fe52da98d4a15bc19ea7c38e2ee3e56bdc1381e374ab3bce5f735348bf8af369",
-      "size": 48283,
-      "normalized_sha256": "fe52da98d4a15bc19ea7c38e2ee3e56bdc1381e374ab3bce5f735348bf8af369"
+      "sha256": "a172272807d94083c954273bf05dc50ec9dcd6b7cd20f557e91d76407d3e8d38",
+      "size": 50393,
+      "normalized_sha256": "a172272807d94083c954273bf05dc50ec9dcd6b7cd20f557e91d76407d3e8d38"
     },
     "scripts/package-local-docs.cjs": {
       "role": "index",
@@ -1843,9 +1843,9 @@
     },
     "scripts/selected-group-query.test.cjs": {
       "role": "index",
-      "sha256": "5d541dab03897303af7da2fa5c549254678f74a4c4082df79cdd3ea67b57c1ff",
-      "size": 9994,
-      "normalized_sha256": "5d541dab03897303af7da2fa5c549254678f74a4c4082df79cdd3ea67b57c1ff"
+      "sha256": "34993fc4bfe19e9628844d960c68e1211e3b4319fc67b024a312d7c7de3c098a",
+      "size": 14186,
+      "normalized_sha256": "34993fc4bfe19e9628844d960c68e1211e3b4319fc67b024a312d7c7de3c098a"
     },
     "scripts/selection-actions.test.cjs": {
       "role": "index",
@@ -1855,9 +1855,9 @@
     },
     "scripts/selection-counts.test.cjs": {
       "role": "index",
-      "sha256": "29472e3d459c8119d3041ccc968da6c1dab075c646b2d72dfbab55e68890a5f9",
-      "size": 19149,
-      "normalized_sha256": "29472e3d459c8119d3041ccc968da6c1dab075c646b2d72dfbab55e68890a5f9"
+      "sha256": "d78cdd0ab0325150e8e03b236ce988b739ad1f1c40509a1f56a6ac00cc0c84ac",
+      "size": 23868,
+      "normalized_sha256": "d78cdd0ab0325150e8e03b236ce988b739ad1f1c40509a1f56a6ac00cc0c84ac"
     },
     "scripts/server-add.test.cjs": {
       "role": "index",

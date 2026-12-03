@@ -1346,6 +1346,65 @@ export class MessageCacheStore {
   }
 
   /**
+   * 按明确选择核验仍存在且未过期的身份，不扫描未选历史或加载消息正文。
+   * 正常无有效选择返回空数组；任何批次失败返回 null，不交付部分有效身份。
+   */
+  static async getSelectedIdentities(deviceKeys: string[], selectedIds: string[]): Promise<string[] | null> {
+    // 调用方后续修改原数组不能改变本次核验目标或返回顺序。
+    const selected: string[] = Array.from(new Set<string>(selectedIds));
+    const visible: Set<string> = new Set<string>(deviceKeys);
+    const idsByDevice: Map<string, Set<number>> = new Map<string, Set<number>>();
+    for (const identity of selected) {
+      try {
+        const parsed: Object = JSON.parse(identity);
+        // 只接受规范复合身份；非法和不可见身份不能扩大查询范围。
+        if (!(parsed instanceof Array) || parsed.length !== 2 || typeof parsed[0] !== 'string' ||
+          typeof parsed[1] !== 'number' || !Number.isSafeInteger(parsed[1] as number) ||
+          JSON.stringify(parsed) !== identity || !visible.has(parsed[0] as string)) continue;
+        const deviceKey: string = parsed[0] as string;
+        const ids: Set<number> = idsByDevice.get(deviceKey) ?? new Set<number>();
+        ids.add(parsed[1] as number);
+        idsByDevice.set(deviceKey, ids);
+      } catch (_ignore) {
+        // 非规范身份视为无效选择，不拼接进入 SQL。
+      }
+    }
+    if (idsByDevice.size === 0) return [];
+    // 本次所有来源和批次采用同一过期时间点。
+    const now: number = Date.now();
+    const db = await MessageCacheStore.getStore();
+    if (!db) return null;
+    const valid: Set<string> = new Set<string>();
+    try {
+      for (const deviceKey of Array.from(idsByDevice.keys())) {
+        const ids: number[] = Array.from(idsByDevice.get(deviceKey)!);
+        for (let offset: number = 0; offset < ids.length; offset += 500) {
+          const batch: number[] = ids.slice(offset, offset + 500);
+          const placeholders: string = batch.map(() => '?').join(',');
+          const rs: relationalStore.ResultSet = await db.querySql(
+            `SELECT id FROM ${TABLE_MSG} WHERE device_key=? AND id IN (${placeholders}) ` +
+            `AND (expires_at=0 OR expires_at>?)`, [deviceKey, ...batch, now]);
+          try {
+            if (rs.goToFirstRow()) {
+              const idIdx: number = rs.getColumnIndex('id');
+              do {
+                valid.add(JSON.stringify([deviceKey, rs.getLong(idIdx)]));
+              } while (rs.goToNextRow());
+            }
+          } finally {
+            rs.close();
+          }
+        }
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'getSelectedIdentities 失败：%{public}s', formatError(err));
+      return null;
+    }
+    // 保持用户原选择顺序并去重，不把数据库枚举顺序带回 UI。
+    return selected.filter((identity: string) => valid.has(identity));
+  }
+
+  /**
    * 统计指定 device_keys 下，每个 group_key 中被选中的消息数量。
    * selectedIds 为 JSON.stringify([deviceKey, id]) 格式的身份字符串数组。
    * 按来源及已选 ID 命中复合主键，每批只返回 SQL 分组计数，避免扫描未选历史。

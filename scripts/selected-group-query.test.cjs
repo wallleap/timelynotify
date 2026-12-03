@@ -46,7 +46,8 @@ function fixture(t) {
         goToNextRow: () => { if (fail === 'next') throw new Error('test-next'); return ++index < rows.length; },
         getColumnIndex: name => { if (fail === 'column') throw new Error('test-column'); return name; },
         getString: name => { if (fail === 'group' && name === 'group_key') throw new Error('test-group'); return rows[index][name]; },
-        getLong: name => { if (fail === 'count' && name === 'cnt') throw new Error('test-count'); return rows[index][name]; },
+        getLong: name => { if (fail === 'count' && name === 'cnt') throw new Error('test-count');
+          if (fail === 'id' && name === 'id') throw new Error('test-id'); return rows[index][name]; },
         close: () => { state.closed++; if (fail === 'close') throw new Error('test-close'); } };
     } };
   };
@@ -178,4 +179,78 @@ test('跨来源及500条边界共用一个时间点，后续新查询使用新�
   assert.equal(f.state.nowCalls, 2);
   assert.deepEqual(f.state.queries.slice(3).map(query => query.args.at(-1)), [now + 300, now + 300, now + 300]);
   assert.equal(f.state.closed, 6);
+});
+
+
+const selectedIdentities = (f, keys, ids) => f.cache.getSelectedIdentities(keys, ids);
+
+test('有效选择查询保留原顺序、来源隔离并去重，排除失效及非规范身份', async t => {
+  const f = fixture(t);
+  f.add('a', 1, 'g'); f.add('a', 2, 'g', f.state.now); f.add('a', 3, 'g', f.state.now - 1);
+  f.add('b', 1, 'g', f.state.now + 1); f.add('hidden', 1, 'g');
+  const ids = [identity('b', 1), identity('a', 1), identity('a', 2), identity('a', 3), identity('a', 999),
+    identity('hidden', 1), identity('a', 1), 'bad', '[ "a",1 ]', '["a","1"]'];
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a', 'b'], ids)), [identity('b', 1), identity('a', 1)]);
+  assert.equal(f.state.closed, 2);
+  assert.ok(f.state.queries.every(query => /^SELECT id FROM/.test(query.sql)));
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS cnt FROM notify_message').get().cnt, 5);
+});
+
+test('五万条历史核验两个已选ID只返回匹配身份，仍命中复合主键', async t => {
+  const f = fixture(t); f.db.exec('BEGIN');
+  for (let id = 1; id <= 50000; id++) f.add('a', id, 'g');
+  f.db.exec('COMMIT');
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a'], [identity('a', 50000), identity('a', 1)])),
+    [identity('a', 50000), identity('a', 1)]);
+  assert.equal(f.state.returned, 2);
+  assert.ok(f.state.queries[0].plans.some(plan => /SEARCH.*device_key=\?.*id=\?/.test(plan)));
+  assert.ok(f.state.queries[0].plans.every(plan => !/SCAN notify_message/.test(plan)));
+});
+
+test('有效身份跨来源、跨500条批次固定过期时点，新调用按新时点筛选', async t => {
+  const f = fixture(t); const now = f.state.now; const ids = [];
+  for (let id = 1; id <= 501; id++) { f.add('a', id, 'g', now + 50); ids.push(identity('a', id)); }
+  f.add('b', 1, 'g', now + 50); ids.push(identity('b', 1));
+  f.state.advanceAfterQuery = 100;
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a', 'b'], ids)), ids);
+  assert.equal(f.state.nowCalls, 1);
+  assert.deepEqual(f.state.queries.map(query => query.args.at(-1)), [now, now, now]);
+  assert.equal(f.state.queries[0].args.length, 502);
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a', 'b'], ids)), []);
+  assert.equal(f.state.nowCalls, 2);
+  assert.equal(f.state.closed, 6);
+});
+
+for (const fail of ['query', 'first', 'column', 'id', 'next', 'close']) {
+  test(`有效身份第二批 ${fail} 失败返回null且释放，不交部分身份，重试恢复`, async t => {
+    const f = fixture(t); const ids = [];
+    for (let id = 1; id <= 501; id++) { f.add('a', id, 'g'); ids.push(identity('a', id)); }
+    f.state.fail = fail; f.state.failQuery = 2;
+    assert.equal(await selectedIdentities(f, ['a'], ids), null);
+    assert.equal(f.state.closed, fail === 'query' ? 1 : 2);
+    f.state.fail = '';
+    assert.deepEqual(Array.from(await selectedIdentities(f, ['a'], ids)), ids);
+  });
+}
+
+test('有效身份查询区分数据库不可用与正常空结果，空来源和非法身份不查库', async t => {
+  const f = fixture(t); f.state.unavailable = true;
+  assert.deepEqual(Array.from(await selectedIdentities(f, [], [identity('a', 1)])), []);
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a'], [])), []);
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a'], ['bad', identity('hidden', 1)])), []);
+  assert.equal(f.state.opened, 0);
+  assert.equal(await selectedIdentities(f, ['a'], [identity('a', 1)]), null);
+  f.state.unavailable = false;
+  assert.deepEqual(Array.from(await selectedIdentities(f, ['a'], [identity('a', 1)])), []);
+  assert.equal(f.state.closed, 1);
+});
+
+test('有效身份查询固定调用时的数组，带引号的来源只作参数', async t => {
+  const f = fixture(t); const key = "source' OR 1=1 --";
+  f.add(key, 1, 'g'); f.add('a', 1, 'g');
+  const ids = [identity(key, 1)]; const keys = [key];
+  const pending = selectedIdentities(f, keys, ids);
+  ids.splice(0, 1, identity('a', 1)); keys.splice(0, 1, 'a');
+  assert.deepEqual(Array.from(await pending), [identity(key, 1)]);
+  assert.ok(f.state.queries.every(query => !query.sql.includes(key)));
 });
