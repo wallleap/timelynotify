@@ -21,7 +21,7 @@ function method(name, optional = false) {
 function fixture() {
   const pending = [];
   const names = ['refreshSelectedGroupCounts', 'onSelectedIdsChanged', 'onIsEditingChanged',
-    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear'];
+    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts'];
   const code = `class Harness { ${names.map(name => method(name)).join('\n')}
     ${method('invalidateSelectedGroupCounts', true)} }; exports.Harness = Harness;`;
   const module = { exports: {}, MessageCacheStore: { getSelectedGroupCounts: (keys, ids) =>
@@ -34,7 +34,8 @@ function fixture() {
   } }).outputText, module);
   const view = new module.exports.Harness();
   Object.assign(view, { selectedIds: ['test-id-1'], selectedGroupCounts: new Map([['previous', 1]]),
-    selectedGroupCountGeneration: 0, selectionActionGeneration: 0, holdingHandViewMounted: true, isEditing: true,
+    selectedGroupCountGeneration: 0, selectionActionGeneration: 0, selectionRequestSequence: 0,
+    selectedGroupCountsKnown: false, selectedGroupCountIds: '', selectedGroupCountKeys: '', holdingHandViewMounted: true, isEditing: true,
     indexPageVisible: true, homeTabIndex: 0, keys: ['test-source'], loadSeq: 0,
     getVisibleHistoryKeys() { return this.keys; }, updateHoldingHandSubscription() {}, onSyncRevisionChanged() {},
     cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},
@@ -159,4 +160,152 @@ test('主页直接关闭编辑状态也立即清空计数并使旧查询失效',
   f.pending[0].resolve(new Map([['old-edit', 1]]));
   await old;
   assert.equal(f.view.selectedGroupCounts.size, 0);
+});
+
+// 读取失败与真实零值分开：只有与当前来源、选择完全匹配的成功快照可保留。
+for (const failure of ['null', 'throw']) {
+  test(`首次计数 ${failure} 显示未知，重试成功恢复已知`, async () => {
+    const f = fixture();
+    const first = f.run();
+    if (failure === 'null') f.pending[0].resolve(null);
+    else f.pending[0].reject(new Error('test-failure'));
+    await first;
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+    assert.equal(f.view.selectedGroupCounts.size, 0);
+    const retry = f.run();
+    f.pending[1].resolve(new Map([['history', 501]]));
+    await retry;
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+    assert.deepEqual([...f.view.selectedGroupCounts], [['history', 501]]);
+  });
+
+  test(`同一来源及选择刷新 ${failure} 保留成功计数`, async () => {
+    const f = fixture();
+    const first = f.run();
+    f.pending[0].resolve(new Map([['history', 501]]));
+    await first;
+    const refresh = f.run();
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+    if (failure === 'null') f.pending[1].resolve(null);
+    else f.pending[1].reject(new Error('test-failure'));
+    await refresh;
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+    assert.deepEqual([...f.view.selectedGroupCounts], [['history', 501]]);
+  });
+}
+
+for (const change of ['selection', 'scope']) {
+  test(`${change} 改变在 Watch 前就作废显示，失败不沿用其它快照`, async () => {
+    const f = fixture();
+    const first = f.run();
+    f.pending[0].resolve(new Map([['previous', 501]]));
+    await first;
+    if (change === 'selection') f.view.selectedIds = ['test-id-2'];
+    else f.view.keys = ['other-source'];
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+    const latest = f.run();
+    f.pending[1].resolve(null);
+    await latest;
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), false);
+    assert.equal(f.view.selectedGroupCounts.size, 0);
+  });
+}
+
+test('完整查询正常空结果为已知零值，取消全选立即已知为零', async () => {
+  const f = fixture();
+  const first = f.run();
+  f.pending[0].resolve(new Map());
+  await first;
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+  const refresh = f.run();
+  f.pending[1].resolve(new Map([['history', 501]]));
+  await refresh;
+  f.view.selectedIds = [];
+  // 不依赖 Watch 的调度即可明确空选择为零；渲染不能读到旧的 501。
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+  await f.run();
+  assert.equal(f.view.selectedGroupCounts.size, 0);
+  assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+});
+
+for (const failure of ['null', 'throw']) {
+  test(`旧请求迟到 ${failure} 不破坏新选择的已知计数`, async () => {
+    const f = fixture();
+    const old = f.run();
+    f.view.selectedIds = ['test-id-2'];
+    const latest = f.run();
+    f.pending[1].resolve(new Map([['latest', 2]]));
+    await latest;
+    if (failure === 'null') f.pending[0].resolve(null);
+    else f.pending[0].reject(new Error('test-stale'));
+    await old;
+    assert.equal(f.view.hasCurrentSelectedGroupCounts(), true);
+    assert.deepEqual([...f.view.selectedGroupCounts], [['latest', 2]]);
+  });
+}
+
+/** 执行两个实际 Builder 的计数与属性传递，Text 链仅记录资源，不模拟原生绘制。 */
+function groupRenderFixture() {
+  const root = path.join(__dirname, '../entry/src/main/ets/components/notify');
+  const readMethod = (file, name) => {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    const start = new RegExp(`^  private ${name}\\(`, 'm').exec(text).index;
+    return text.slice(start, text.indexOf('\n  }', start) + 4);
+  };
+  const labels = [];
+  const props = [];
+  let chain;
+  chain = new Proxy({}, { get: () => () => chain });
+  const context = { exports: {}, FontWeight: { Medium: 'medium' },
+    $r: (name, ...args) => ({ name, args }),
+    Text: value => { labels.push(value); return chain; },
+    NotifyGroupCountBadge: value => labels.push({ total: value.count }),
+    NotifyGroupCard: value => props.push(value), NotifyGroupExpandedHeader: value => props.push(value) };
+  const code = `class Card { ${readMethod('NotifyGroupCard.ets', 'groupCount')} }
+    class Header { ${readMethod('NotifyGroupExpandedHeader.ets', 'groupCount')} }
+    class List { ${['contextGroupCard', 'expandedHeader', 'groupSelectedCount'].map(name =>
+      readMethod('NotifyMessageList.ets', name)).join('\n')} }
+    exports.Card = Card; exports.Header = Header; exports.List = List;`;
+  vm.runInNewContext(ts.transpileModule(code, { compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+  } }).outputText, context);
+  return { ...context.exports, labels, props };
+}
+
+for (const expanded of [false, true]) {
+  test(`${expanded ? '展开' : '折叠'}分组区分未知、真实零值、完整历史计数及非编辑总数`, () => {
+    const f = groupRenderFixture();
+    const list = new f.List();
+    const section = { groupKey: 'history', messages: [{ id: 1 }], total: 501 };
+    Object.assign(list, { isEditing: true, selectedIds: ['selected-id'], selectedGroupCounts: new Map(),
+      selectedGroupCountsKnown: false, groupCardHeights: new Map(), groupSelected: () => false });
+    const render = () => {
+      if (expanded) list.expandedHeader(section);
+      else list.contextGroupCard({ section });
+      const group = new (expanded ? f.Header : f.Card)();
+      Object.assign(group, f.props.at(-1));
+      group.groupCount();
+      return f.labels.at(-1);
+    };
+    assert.equal(render().name, 'app.string.ntf_selected_progress_unknown');
+    assert.deepEqual(Array.from(f.labels.at(-1).args), [501]);
+    list.selectedGroupCountsKnown = true;
+    assert.equal(render().name, 'app.string.ntf_selected_progress');
+    assert.deepEqual(Array.from(f.labels.at(-1).args), [0, 501]);
+    list.selectedGroupCounts = new Map([['history', 501]]);
+    assert.deepEqual(Array.from(render().args), [501, 501]);
+    list.selectedIds = [];
+    assert.deepEqual(Array.from(render().args), [0, 501]);
+    list.isEditing = false;
+    assert.equal(render().total, 501);
+  });
+}
+
+test('中英文未知计数文案均仅接受总数参数，资源名无重复', () => {
+  for (const [locale, value] of [['base', '已选 — / %d'], ['en_US', 'Selected — / %d']]) {
+    const strings = JSON.parse(fs.readFileSync(path.join(__dirname,
+      `../entry/src/main/resources/${locale}/element/string.json`), 'utf8')).string;
+    assert.equal(new Set(strings.map(item => item.name)).size, strings.length);
+    assert.equal(strings.find(item => item.name === 'ntf_selected_progress_unknown').value, value);
+  }
 });

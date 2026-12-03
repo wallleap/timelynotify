@@ -38,7 +38,7 @@ function fixture(t) {
       let index = 0;
       return { goToFirstRow: () => { if (fail === 'first') throw new Error('test-first'); return rows.length > 0; },
         goToNextRow: () => { if (fail === 'next') throw new Error('test-next'); return ++index < rows.length; },
-        getColumnIndex: name => name,
+        getColumnIndex: name => { if (fail === 'column') throw new Error('test-column'); return name; },
         getString: name => { if (fail === 'group' && name === 'group_key') throw new Error('test-group'); return rows[index][name]; },
         getLong: name => { if (fail === 'count' && name === 'cnt') throw new Error('test-count'); return rows[index][name]; },
         close: () => { state.closed++; if (fail === 'close') throw new Error('test-close'); } };
@@ -107,20 +107,23 @@ test('无效、非规范及不可见身份不打开数据库或生成无界查�
   assert.equal(f.state.opened, 0);
 });
 
-for (const fail of ['query', 'first', 'group', 'count', 'next', 'close']) {
+for (const fail of ['query', 'first', 'column', 'group', 'count', 'next', 'close']) {
   test(`第二批 ${fail} 失败不返回部分计数，并释放已取得的结果集`, async t => {
     const f = fixture(t); const ids = [];
     for (let id = 1; id <= 501; id++) { f.add('a', id, 'same'); ids.push(identity('a', id)); }
     f.state.fail = fail; f.state.failQuery = 2;
-    assert.equal((await f.run(['a'], ids)).size, 0);
+    assert.equal(await f.run(['a'], ids), null);
     assert.equal(f.state.closed, fail === 'query' ? 1 : 2);
     f.state.fail = '';
     assert.deepEqual(entries(await f.run(['a'], ids)), [['same', 501]]);
   });
 }
 
-test('存储不可用时保留空计数返回，不访问实际数据库', async t => {
+test('存储不可用返回失败，正常无匹配返回空计数', async t => {
   const f = fixture(t); f.state.unavailable = true;
-  assert.equal((await f.run(['a'], [identity('a', 1)])).size, 0);
+  assert.equal(await f.run(['a'], [identity('a', 1)]), null);
   assert.equal(f.state.queries.length, 0);
+  f.state.unavailable = false;
+  assert.deepEqual(entries(await f.run(['a'], [identity('a', 1)])), []);
+  assert.equal(f.state.closed, 1);
 });

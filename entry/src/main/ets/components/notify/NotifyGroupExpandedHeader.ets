@@ -9,16 +9,19 @@ export struct NotifyGroupExpandedHeader {
   @Prop section: NotifySection = { key: '', groupKey: '', messages: [], grouped: false, total: 0 };
   @Prop isEditing: boolean = false;
   @Prop groupSelected: boolean = false;
-  // 当前已选数量只覆盖已加载消息，不能等同于 section.total。
+  // 完整查询的已选数量；读取未知时不能将缺省值显示为真实零值。
   @Prop selectedCount: number = 0;
+  @Prop selectedCountKnown: boolean = false;
   onToggle: () => void = () => {};
   onSelectionChange: (selected: boolean) => void = (_selected: boolean) => {};
 
-  /** 多选时显示局部选择进度，明确未加载历史不会被当前操作影响。 */
+  /** 多选时展示完整计数或未知占位，不影响实际勾选操作。 */
   @Builder
   private groupCount() {
     if (this.isEditing) {
-      Text($r('app.string.ntf_selected_progress', this.selectedCount, this.section.total))
+      Text(this.selectedCountKnown
+        ? $r('app.string.ntf_selected_progress', this.selectedCount, this.section.total)
+        : $r('app.string.ntf_selected_progress_unknown', this.section.total))
         .fontSize(10).fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.color_text_badge')).padding({ left: 8, right: 8, top: 2, bottom: 2 })
         .borderRadius(10).backgroundColor($r('app.color.color_bg_badge'));

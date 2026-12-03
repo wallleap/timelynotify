@@ -45,6 +45,8 @@ export struct NotifyMessageList {
   @Prop @Watch('reloadDataSource') groupTotals: Map<string, number> = new Map<string, number>();
   // 每个 group_key 当前选中的缓存消息数（由页面异步查询数据库后传入）
   @Prop @Watch('reloadDataSource') selectedGroupCounts: Map<string, number> = new Map<string, number>();
+  // 未取得当前选择的完整计数时，由分组组件展示未知占位。
+  @Prop @Watch('reloadDataSource') selectedGroupCountsKnown: boolean = false;
   @Prop groupLoadingMore: Set<string> = new Set<string>();
   // 是否启用分组显示（false 时所有消息平铺）
   @Prop @Watch('reloadDataSource') groupEnabled: boolean = true;
@@ -319,6 +321,7 @@ export struct NotifyMessageList {
       isEditing: this.isEditing,
       groupSelected: this.groupSelected(row.section!.messages),
       selectedCount: this.groupSelectedCount(row.section!),
+      selectedCountKnown: this.selectedGroupCountsKnown,
       cardHeight: this.groupCardHeights.get(row.section!.groupKey) ?? 0,
       onToggleSelection: () => this.onToggleGroupSelection(row.section!.messages),
       // 过滤 select 属性回显触发的 onChange：目标状态与当前 group 选中态一致时不处理，
@@ -450,23 +453,9 @@ export struct NotifyMessageList {
     return messages.length > 0 && messages.every((message: NotifyMessage) => this.isSelected(notifyIdentity(message)));
   }
 
-  /**
-   * 返回某 group 当前选中的缓存消息数。
-   * 优先使用页面异步查询的 selectedGroupCounts（覆盖未加载到内存的历史消息），
-   * 回退到已加载消息的本地计数。
-   */
+  /** 完整查询缺少该组时为真实零值；未知状态由独立标记展示，不退回局部计数。 */
   private groupSelectedCount(section: NotifySection): number {
-    const fromCache: number | undefined = this.selectedGroupCounts.get(section.groupKey);
-    if (fromCache !== undefined) {
-      return fromCache;
-    }
-    let count: number = 0;
-    for (let i = 0; i < section.messages.length; i++) {
-      if (this.isSelected(notifyIdentity(section.messages[i]))) {
-        count++;
-      }
-    }
-    return count;
+    return this.selectedIds.length === 0 ? 0 : (this.selectedGroupCounts.get(section.groupKey) ?? 0);
   }
 
   /** 组内是否还有更多未加载的消息（内存数量 < 真实总数）。 */
@@ -510,6 +499,7 @@ export struct NotifyMessageList {
       isEditing: this.isEditing,
       groupSelected: this.groupSelected(section.messages),
       selectedCount: this.groupSelectedCount(section),
+      selectedCountKnown: this.selectedGroupCountsKnown,
       onToggle: () => this.isEditing ? this.onToggleGroupSelection(section.messages) :
         this.onToggleGroupExpanded(section.groupKey),
       // 过滤 select 属性回显触发的 onChange，避免取消组内单条后误取消整组

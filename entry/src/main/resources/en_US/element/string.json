@@ -1569,6 +1569,10 @@
       "value": "Selected %d / %d"
     },
     {
+      "name": "ntf_selected_progress_unknown",
+      "value": "Selected — / %d"
+    },
+    {
       "name": "ntf_switch_service_title",
       "value": "Switch Notification Service"
     },

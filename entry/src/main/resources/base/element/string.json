@@ -1569,6 +1569,10 @@
       "value": "已选 %d / %d"
     },
     {
+      "name": "ntf_selected_progress_unknown",
+      "value": "已选 — / %d"
+    },
+    {
       "name": "ntf_switch_service_title",
       "value": "切换通知服务"
     },

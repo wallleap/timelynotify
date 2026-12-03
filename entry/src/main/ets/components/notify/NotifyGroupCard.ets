@@ -29,8 +29,9 @@ export struct NotifyGroupCard {
   };
   @Prop isEditing: boolean = false;
   @Prop groupSelected: boolean = false;
-  // 当前内存中已选的消息数；真实总数仍由 section.total 提供。
+  // 完整查询的已选数量；读取未知时不能将缺省值显示为真实零值。
   @Prop selectedCount: number = 0;
+  @Prop selectedCountKnown: boolean = false;
   @Prop cardHeight: number = 0;
   onToggleSelection: () => void = () => {
   };
@@ -203,11 +204,13 @@ export struct NotifyGroupCard {
     }
   }
 
-  /** 多选时明确展示已选的已加载消息与分组真实总数，避免将局部选择误认为整组操作。 */
+  /** 多选时展示完整计数或未知占位，不影响实际勾选操作。 */
   @Builder
   private groupCount() {
     if (this.isEditing) {
-      Text($r('app.string.ntf_selected_progress', this.selectedCount, this.section.total))
+      Text(this.selectedCountKnown
+        ? $r('app.string.ntf_selected_progress', this.selectedCount, this.section.total)
+        : $r('app.string.ntf_selected_progress_unknown', this.section.total))
         .fontSize(10)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.color_text_badge'))

@@ -214,6 +214,10 @@ export struct NotifyView {
   @State @Watch('onSelectedIdsChanged') selectedIds: string[] = [];
   // 每个 group_key 当前选中的缓存消息数，供 group 头部"已选 X / Y"显示真实选中数量
   @State selectedGroupCounts: Map<string, number> = new Map<string, number>();
+  // 成功计数只对同一来源和选择有效，未知状态不冒充零值。
+  @State selectedGroupCountsKnown: boolean = false;
+  private selectedGroupCountIds: string = '';
+  private selectedGroupCountKeys: string = '';
   // 选择变化、退出多选及离页后，旧计数查询不能覆盖当前会话。
   private selectedGroupCountGeneration: number = 0;
   // 会话边界及单条手动选择使在途批量选择失效；不同组可独立合并。
@@ -1758,6 +1762,7 @@ export struct NotifyView {
       groupCardHeights: this.groupCardHeights,
       groupTotals: this.groupTotals,
       selectedGroupCounts: this.selectedGroupCounts,
+      selectedGroupCountsKnown: this.hasCurrentSelectedGroupCounts(),
       groupLoadingMore: this.groupLoadingMore,
       groupEnabled: this.groupEnabled,
       flatHasMore: !this.groupEnabled && this.totalCachedCount > this.messages.length,
@@ -3441,6 +3446,17 @@ export struct NotifyView {
   private invalidateSelectedGroupCounts(): void {
     this.selectedGroupCountGeneration++;
     this.selectedGroupCounts = new Map<string, number>();
+    this.selectedGroupCountsKnown = false;
+    this.selectedGroupCountIds = '';
+    this.selectedGroupCountKeys = '';
+  }
+
+  /** 渲染时直接核对快照，避免 Watch 尚未执行时展示另一份选择的计数。 */
+  private hasCurrentSelectedGroupCounts(): boolean {
+    if (this.selectedIds.length === 0) return true;
+    return this.selectedGroupCountsKnown &&
+      this.selectedGroupCountIds === JSON.stringify(this.selectedIds) &&
+      this.selectedGroupCountKeys === JSON.stringify(this.getVisibleHistoryKeys());
   }
 
   /** 查询使用独立快照；只允许当前可见多选会话的最新结果写回。 */
@@ -3450,17 +3466,28 @@ export struct NotifyView {
     const keys: string[] = this.getVisibleHistoryKeys().slice();
     if (!this.holdingHandViewMounted || !this.indexPageVisible || this.homeTabIndex !== 0 ||
       !this.isEditing || ids.length === 0 || keys.length === 0) {
-      this.selectedGroupCounts = new Map<string, number>();
+      this.invalidateSelectedGroupCounts();
       return;
     }
+    // 同一快照刷新失败可保留有效旧值；换来源或选择时先作废，等待成功结果。
+    if (!this.hasCurrentSelectedGroupCounts()) {
+      this.selectedGroupCountsKnown = false;
+      this.selectedGroupCounts = new Map<string, number>();
+      this.selectedGroupCountIds = '';
+      this.selectedGroupCountKeys = '';
+    }
     try {
-      const counts: Map<string, number> = await MessageCacheStore.getSelectedGroupCounts(keys, ids);
+      const counts: Map<string, number> | null = await MessageCacheStore.getSelectedGroupCounts(keys, ids);
       // 同时核对实际状态，覆盖 @Watch 尚未执行但选择或来源已经变化的窗口。
       if (generation !== this.selectedGroupCountGeneration || !this.holdingHandViewMounted ||
         !this.indexPageVisible || this.homeTabIndex !== 0 || !this.isEditing ||
         JSON.stringify(ids) !== JSON.stringify(this.selectedIds) ||
         JSON.stringify(keys) !== JSON.stringify(this.getVisibleHistoryKeys())) return;
+      if (counts === null) return;
+      this.selectedGroupCountIds = JSON.stringify(ids);
+      this.selectedGroupCountKeys = JSON.stringify(keys);
       this.selectedGroupCounts = counts;
+      this.selectedGroupCountsKnown = true;
     } catch (err) {
       // Watch 与生命周期均为 fire-and-forget，意外查询异常必须在这里收口。
       hilog.warn(DOMAIN, TAG, 'refreshSelectedGroupCounts 失败：%{public}s',

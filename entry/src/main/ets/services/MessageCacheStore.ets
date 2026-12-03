@@ -1349,8 +1349,9 @@ export class MessageCacheStore {
    * 统计指定 device_keys 下，每个 group_key 中被选中的消息数量。
    * selectedIds 为 JSON.stringify([deviceKey, id]) 格式的身份字符串数组。
    * 按来源及已选 ID 命中复合主键，每批只返回 SQL 分组计数，避免扫描未选历史。
+   * null 表示读取失败，正常无匹配身份返回空 Map；不交付部分计数。
    */
-  static async getSelectedGroupCounts(deviceKeys: string[], selectedIds: string[]): Promise<Map<string, number>> {
+  static async getSelectedGroupCounts(deviceKeys: string[], selectedIds: string[]): Promise<Map<string, number> | null> {
     const counts: Map<string, number> = new Map<string, number>();
     const visible: Set<string> = new Set<string>(deviceKeys);
     const idsByDevice: Map<string, Set<number>> = new Map<string, Set<number>>();
@@ -1372,7 +1373,7 @@ export class MessageCacheStore {
     if (idsByDevice.size === 0) return counts;
     const db = await MessageCacheStore.getStore();
     if (!db) {
-      return counts;
+      return null;
     }
     try {
       // 与现有复合主键批量操作一致，每批 500 个 ID 加一个来源参数。
@@ -1402,8 +1403,8 @@ export class MessageCacheStore {
       }
     } catch (err) {
       // 任一批次失败都不能把部分分组计数当作完整结果交付。
-      counts.clear();
       hilog.warn(DOMAIN, TAG, 'getSelectedGroupCounts 失败：%{public}s', formatError(err));
+      return null;
     }
     return counts;
   }

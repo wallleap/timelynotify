@@ -122,6 +122,17 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
   node --test scripts/notify-history-scope.test.cjs scripts/selection-actions.test.cjs scripts/selected-export.test.cjs
 ```
 
+## 已选分组计数的失败状态
+
+`getSelectedGroupCounts()` 正常无匹配返回空 Map，数据库不可用或任一批次查询、字段、游标、关闭失败返回 `null`，不交付部分计数。页面只保留同一来源、同一选择及当前会话的成功计数；无有效快照时，折叠与展开分组均显示“已选 — / 总数”，不退回只统计已加载通知的局部结果。完整查询成功但没有该组时显示真实零值，取消全部选择也立即显示零值。来源或选择变化后，即使 Watch 尚未执行，旧快照也不可用于显示；退出、离页或卸载继续作废在途查询。此项不改变勾选、导出或删除行为，不新增后台重试计时器。
+
+`scripts/selected-group-query.test.cjs` 使用内存 SQLite 保留五万条历史、主键计划和 500 ID 分批验证，注入第二批各阶段故障并验证释放、失败与正常空结果及重试。`scripts/selection-counts.test.cjs` 执行实际页面方法，以延迟查询验证失败保值、未知、快照隔离和恢复；执行实际折叠／展开 Builder 的计数与属性传递，并检查中英文占位参数。Text 与组件边界仅记录传参，不代表原生 Watch 调度或真机视觉已经验证。
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/selected-group-query.test.cjs scripts/selection-counts.test.cjs
+```
+
 ## 防止测试自身误判的回归
 
 `scripts/crypto-instrument.test.cjs` 转译并执行设备测试源码，用 Node 密码实现检查固定向量及断言流程，并注入能力缺失、解密环境错误、无关 IV 错误和错误接受篡改标签的情况。它验证这些故障会让用例失败，不代表 Harmony 原生密码测试已执行。
