@@ -36,7 +36,7 @@ function fixture() {
     target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
   } }).outputText, context);
   const view = new context.exports.Harness();
-  Object.assign(view, { selectedIds: [], totalCachedCount: 10, keys: ['test-source'], isEditing: true,
+  Object.assign(view, { selectedIds: [], syncRevision: 1, totalCachedCount: 10, keys: ['test-source'], isEditing: true,
     viewAll: true, historyScopeReady: true, historyScopeReadFailed: false, getUIContext: () => ({}),
     holdingHandViewMounted: true, indexPageVisible: true, homeTabIndex: 0,
     selectionActionGeneration: 0, selectionAllGeneration: 0, selectionRequestSequence: 0,
@@ -243,4 +243,41 @@ test('当前库为空时清理残留选择，不退出多选', async () => {
   const pending = f.view.toggleAllSelection(); f.pending[0].resolve([]); await pending;
   assert.equal(f.view.selectedIds.length, 0);
   assert.equal(f.view.isEditing, true);
+});
+
+
+for (const mode of ['all', 'select-group', 'deselect-group']) {
+  for (const result of ['success', 'null', 'throw']) {
+    test(`${mode} 同步版本变化后迟到${result}保留选择且不提示，当前版本重试可生效`, async () => {
+      const f = fixture(); f.view.selectedIds = ['existing', 'g-loaded'];
+      const before = f.view.selectedIds;
+      const run = () => mode === 'all' ? f.view.toggleAllSelection() :
+        f.view.setGroupSelection(f.group('g'), mode === 'select-group');
+      const old = run(); f.view.syncRevision++;
+      if (result === 'success') f.pending[0].resolve(['g-loaded', 'old-history']);
+      else if (result === 'null') f.pending[0].resolve(null);
+      else f.pending[0].reject(new Error('old-version-query'));
+      await old;
+      assert.equal(f.view.selectedIds, before);
+      assert.deepEqual(f.notices, []);
+      assert.equal(f.view.selectionGroupRequests.size, 0);
+      const retry = run(); f.pending[1].resolve(['g-loaded', 'new-history']); await retry;
+      const expected = mode === 'all' ? ['g-loaded', 'new-history'] :
+        mode === 'select-group' ? ['existing', 'g-loaded', 'new-history'] : ['existing'];
+      assert.deepEqual(Array.from(f.view.selectedIds), expected);
+    });
+  }
+}
+
+test('旧版本同组请求收尾不能清理新版本请求标记', async () => {
+  const f = fixture();
+  const old = f.view.setGroupSelection(f.group('g'), true);
+  f.view.syncRevision++;
+  const latest = f.view.setGroupSelection(f.group('g'), false);
+  const request = f.view.selectionGroupRequests.get('g');
+  f.pending[0].resolve(['g-loaded']); await old;
+  assert.equal(f.view.selectionGroupRequests.get('g'), request);
+  assert.equal(f.view.selectedIds.length, 0);
+  f.pending[1].resolve(['g-loaded']); await latest;
+  assert.equal(f.view.selectionGroupRequests.size, 0);
 });

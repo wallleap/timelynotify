@@ -2980,14 +2980,17 @@ export struct NotifyView {
       if (action === NotifyContextAction.ExpandGroup) {
         if (!this.isGroupExpanded(target.groupKey)) this.toggleGroupExpanded(target.groupKey);
       } else if (action === NotifyContextAction.SelectGroup) {
+        // 与多选栏一致，分组身份只属于查询发起时的同步版本。
+        const revision: number = this.syncRevision;
         let ids: string[] | null = null;
         try {
           ids = await MessageCacheStore.getGroupIdentities(this.getVisibleHistoryKeys(), target.groupKey);
         } catch (_err) {
           // 意外拒绝也按读取失败处理，先由下方会话门禁决定是否仍可提示。
         }
-        if (generation !== this.contextActionGeneration || !this.canRunContextAction() || this.isEditing ||
-          !this.groupEnabled || scope !== this.getVisibleHistoryKeys().join('|')) return;
+        if (revision !== this.syncRevision || generation !== this.contextActionGeneration ||
+          !this.canRunContextAction() || this.isEditing || !this.groupEnabled ||
+          scope !== this.getVisibleHistoryKeys().join('|')) return;
         if (ids === null) {
           showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
           return;
@@ -3064,13 +3067,15 @@ export struct NotifyView {
     const generation: number = this.selectionActionGeneration;
     const allGeneration: number = ++this.selectionAllGeneration;
     const request: number = ++this.selectionRequestSequence;
+    // 查询等待期间同步换版时，旧身份及失败提示都不得交付到新版本。
+    const revision: number = this.syncRevision;
     const keys: string[] = this.getVisibleHistoryKeys().slice();
     if (!this.canApplySelectionAction(generation, allGeneration, keys)) return;
     // 从本地缓存查询所有消息身份，确保全选覆盖未加载到内存的历史消息
     const selectedSnapshot: string = JSON.stringify(this.selectedIds);
     try {
       const allIds: string[] | null = await MessageCacheStore.getAllIdentities(keys);
-      if (!this.canApplySelectionAction(generation, allGeneration, keys) ||
+      if (revision !== this.syncRevision || !this.canApplySelectionAction(generation, allGeneration, keys) ||
         request !== this.selectionRequestSequence ||
         selectedSnapshot !== JSON.stringify(this.selectedIds)) return;
       if (allIds === null) {
@@ -3084,7 +3089,7 @@ export struct NotifyView {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'toggleAllSelection 失败：%{public}s',
         err instanceof Error ? err.message : String(err));
-      if (this.canApplySelectionAction(generation, allGeneration, keys) &&
+      if (revision === this.syncRevision && this.canApplySelectionAction(generation, allGeneration, keys) &&
         request === this.selectionRequestSequence && selectedSnapshot === JSON.stringify(this.selectedIds)) {
         showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
       }
@@ -3728,13 +3733,15 @@ export struct NotifyView {
     const groupKey: string = groupMessages[0].group;
     const generation: number = this.selectionActionGeneration;
     const allGeneration: number = this.selectionAllGeneration;
+    // 查询等待期间同步换版时，旧身份及失败提示都不得交付到新版本。
+    const revision: number = this.syncRevision;
     const keys: string[] = this.getVisibleHistoryKeys().slice();
     if (!this.canApplySelectionAction(generation, allGeneration, keys)) return;
     const request: number = ++this.selectionRequestSequence;
     this.selectionGroupRequests.set(groupKey, request);
     try {
       const groupIds: string[] | null = await MessageCacheStore.getGroupIdentities(keys, groupKey);
-      if (!this.canApplySelectionAction(generation, allGeneration, keys) ||
+      if (revision !== this.syncRevision || !this.canApplySelectionAction(generation, allGeneration, keys) ||
         this.selectionGroupRequests.get(groupKey) !== request) return;
       if (groupIds === null) {
         showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
@@ -3758,7 +3765,7 @@ export struct NotifyView {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'setGroupSelection 失败：%{public}s',
         err instanceof Error ? err.message : String(err));
-      if (this.canApplySelectionAction(generation, allGeneration, keys) &&
+      if (revision === this.syncRevision && this.canApplySelectionAction(generation, allGeneration, keys) &&
         this.selectionGroupRequests.get(groupKey) === request) {
         showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
       }

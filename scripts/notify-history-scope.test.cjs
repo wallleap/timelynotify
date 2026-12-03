@@ -839,3 +839,29 @@ test('真实核验在已确认删除等待期间修正选择，不改变原目�
   assert.equal(f.view.selectedIds.length, 0);
   assert.deepEqual(f.state.notices, []);
 });
+
+
+for (const result of ['success', 'null', 'throw']) {
+  test(`长按多选分组同步换版后迟到${result}不进入编辑、不提示，当前版本重试可用`, async t => {
+    const f = fixture(t); f.add('deleted', 1); f.add('deleted', 2);
+    await f.view.refreshVisibleAfterSyncPage(1);
+    f.view.groupEnabled = true; f.view.isEditing = false; f.view.selectedIds = ['old-selection'];
+    const before = f.view.selectedIds; const original = f.cache.getGroupIdentities;
+    const response = deferred(); const entered = deferred();
+    f.cache.getGroupIdentities = () => { entered.resolve(); return response.promise; };
+    const target = { grouped: true, groupKey: 'g', groupTotal: 2, message: f.view.messages[0] };
+    const old = f.view.handleContextAction('select-group', target); await entered.promise;
+    f.view.syncRevision++;
+    if (result === 'success') response.resolve(['["deleted",1]']);
+    else if (result === 'null') response.resolve(null);
+    else response.reject(new Error('old-version-group'));
+    await old;
+    assert.equal(f.view.isEditing, false);
+    assert.equal(f.view.selectedIds, before);
+    assert.deepEqual(f.state.notices, []);
+    f.cache.getGroupIdentities = original;
+    await f.view.handleContextAction('select-group', target);
+    assert.equal(f.view.isEditing, true);
+    assert.deepEqual(new Set(f.view.selectedIds), new Set(['["deleted",1]', '["deleted",2]']));
+  });
+}
