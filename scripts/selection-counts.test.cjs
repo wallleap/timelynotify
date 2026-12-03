@@ -25,7 +25,7 @@ function fixture() {
   const listState = { totals: new Map([['history', 2]]), messages: [], failed: false, hold: null, deferIdentities: false, allIds: [] };
   const names = ['refreshSelectedGroupCounts', 'onSelectedIdsChanged', 'onIsEditingChanged',
     'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts', 'refreshVisibleAfterSyncPage', 'presentListReadFailure', 'reconcileSelectedIdsAfterRefresh', 'editActionBar',
-    'toggleAllSelection', 'canApplySelectionAction'];
+    'toggleAllSelection', 'canApplySelectionAction', 'areAllVisibleMessagesSelected'];
   const code = `class Harness { ${names.map(name => method(name)).join('\n')}
     ${method('invalidateSelectedGroupCounts', true)} }; exports.Harness = Harness;`;
   const module = { exports: {}, NotifyEditActionBar: props => barProps.push(props), MessageCacheStore: {
@@ -440,7 +440,7 @@ for (const grouped of [false, true]) {
     assert.equal(f.view.selectionRequestSequence, 1);
     f.view.editActionBar();
     assert.equal(f.barProps.at(-1).selectedCount, 1);
-    assert.equal(f.barProps.at(-1).messageCount, 3);
+    assert.equal(f.barProps.at(-1).allSelected, false);
     // 修正后原来的 3 个残留 ID 不再把“全选”误导为取消。
     f.listState.allIds = ['kept', 'new-2', 'new-3'];
     await f.view.toggleAllSelection();
@@ -504,3 +504,58 @@ test('列表读取失败不触发有效身份核验', async () => {
   assert.equal(f.identityPending.length, 0);
   assert.deepEqual(f.view.selectedIds, ['test-id-1']);
 });
+
+/** 执行实际操作栏 Row 内的 Text 语句；仅去除 ArkUI Row 容器语法，保留资源和条件。 */
+function actionBarLabels(props) {
+  const text = fs.readFileSync(path.join(__dirname,
+    '../entry/src/main/ets/components/notify/NotifyEditActionBar.ets'), 'utf8');
+  const start = text.indexOf('    Row() {');
+  const end = text.indexOf('\n    }\n    .width', start);
+  assert.ok(start >= 0 && end > start);
+  const body = text.slice(start + '    Row() {'.length, end);
+  const labels = []; let chain;
+  chain = new Proxy({}, { get: () => () => chain });
+  const context = { exports: {}, Blank() {}, $r: (name, ...args) => ({ name, args }),
+    Text: value => { labels.push(value); return chain; } };
+  vm.runInNewContext(ts.transpileModule(`function render() { ${body} } exports.render=render;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }
+  }).outputText, context);
+  context.exports.render.call(props);
+  return labels;
+}
+
+for (const effectiveCount of [1, 2]) {
+  test(`操作栏依据有效计数${effectiveCount}显示切换文案，不由原始数量决定`, async () => {
+    const f = fixture(); f.view.selectedIds = effectiveCount === 1 ? ['a', 'expired-c'] : ['a', 'b', 'expired-c'];
+    f.view.totalCachedCount = 2; f.view.displayedSyncRevision = f.view.syncRevision;
+    const query = f.run(); f.pending[0].resolve(new Map([['history', effectiveCount]])); await query;
+    f.view.editActionBar(); const props = f.barProps.at(-1);
+    assert.equal(props.allSelected, effectiveCount === 2);
+    const labels = actionBarLabels(props);
+    assert.equal(labels[1].name, effectiveCount === 2 ? 'app.string.ntf_deselect_all' : 'app.string.ntf_select_all');
+    assert.equal(labels[2].args[0], f.view.selectedIds.length);
+    assert.equal(labels[3].args[0], f.view.selectedIds.length);
+  });
+}
+
+for (const change of ['unknown', 'version', 'list-version', 'selection', 'scope', 'empty', 'zero-total',
+  'list-failed', 'scope-failed']) {
+  test(`操作栏计数 ${change} 时只显示全选，不把未知或旧计数当作全选状态`, async () => {
+    const f = fixture(); f.view.selectedIds = ['a', 'b'];
+    f.view.totalCachedCount = 2; f.view.displayedSyncRevision = f.view.syncRevision;
+    const query = f.run(); f.pending[0].resolve(new Map([['history', 2]])); await query;
+    assert.equal(f.view.areAllVisibleMessagesSelected(), true);
+    if (change === 'unknown') f.view.selectedGroupCountsKnown = false;
+    if (change === 'version') f.view.syncRevision++;
+    if (change === 'list-version') f.view.displayedSyncRevision--;
+    if (change === 'selection') f.view.selectedIds = ['a', 'c'];
+    if (change === 'scope') f.view.keys = ['other-source'];
+    if (change === 'empty') f.view.selectedIds = [];
+    if (change === 'zero-total') f.view.totalCachedCount = 0;
+    if (change === 'list-failed') f.view.listReadFailed = true;
+    if (change === 'scope-failed') { f.view.viewAll = true; f.view.historyScopeReady = true; f.view.historyScopeReadFailed = true; }
+    f.view.editActionBar();
+    assert.equal(f.barProps.at(-1).allSelected, false);
+    assert.equal(actionBarLabels(f.barProps.at(-1))[1].name, 'app.string.ntf_select_all');
+  });
+}

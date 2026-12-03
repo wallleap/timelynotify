@@ -1829,7 +1829,7 @@ export struct NotifyView {
   editActionBar() {
     NotifyEditActionBar({
       selectedCount: this.selectedIds.length,
-      messageCount: this.totalCachedCount,
+      allSelected: this.areAllVisibleMessagesSelected(),
       exporting: this.exportingSelected,
       navBarHeight: this.navBarHeight,
       immersiveLightEnabled: this.immersiveLightEnabled,
@@ -3066,11 +3066,6 @@ export struct NotifyView {
     const request: number = ++this.selectionRequestSequence;
     const keys: string[] = this.getVisibleHistoryKeys().slice();
     if (!this.canApplySelectionAction(generation, allGeneration, keys)) return;
-    // 已选中全部缓存消息时取消全选
-    if (this.selectedIds.length >= this.totalCachedCount && this.totalCachedCount > 0) {
-      this.selectedIds = [];
-      return;
-    }
     // 从本地缓存查询所有消息身份，确保全选覆盖未加载到内存的历史消息
     const selectedSnapshot: string = JSON.stringify(this.selectedIds);
     try {
@@ -3082,7 +3077,10 @@ export struct NotifyView {
         showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
         return;
       }
-      this.selectedIds = allIds;
+      // 数量相等不证明身份相同；以本次读取的有效全集判定，残留选择不能冒充全选。
+      const selected: Set<string> = new Set<string>(this.selectedIds);
+      const allSelected: boolean = allIds.length > 0 && allIds.every((id: string) => selected.has(id));
+      this.selectedIds = allSelected ? [] : allIds;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'toggleAllSelection 失败：%{public}s',
         err instanceof Error ? err.message : String(err));
@@ -3485,6 +3483,16 @@ export struct NotifyView {
     this.selectedGroupCountIds = '';
     this.selectedGroupCountKeys = '';
     this.selectedGroupCountRevision = -1;
+  }
+
+  /** 操作栏只用当前完整有效计数判断全选；未知、空库或旧列表快照均显示“全选”。 */
+  private areAllVisibleMessagesSelected(): boolean {
+    if (this.selectedIds.length === 0 || this.totalCachedCount <= 0 || this.listReadFailed ||
+      this.viewAll && (!this.historyScopeReady || this.historyScopeReadFailed) ||
+      this.displayedSyncRevision !== this.syncRevision || !this.hasCurrentSelectedGroupCounts()) return false;
+    let selectedCount: number = 0;
+    this.selectedGroupCounts.forEach((count: number) => selectedCount += count);
+    return selectedCount === this.totalCachedCount;
   }
 
   /** 渲染时直接核对快照，避免 Watch 尚未执行时展示另一份选择的计数。 */

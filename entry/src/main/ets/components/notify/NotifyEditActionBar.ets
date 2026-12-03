@@ -4,7 +4,8 @@ import { resolveBlurStyle, shouldUseSystemMaterialPath } from '../../utils/Immer
 @Component
 export struct NotifyEditActionBar {
   @Prop selectedCount: number = 0;
-  @Prop messageCount: number = 0;
+  // 页面依据当前版本的有效选择计数提供状态，不能用原始数量相等推断全选。
+  @Prop allSelected: boolean = false;
   @Prop exporting: boolean = false;
   @Prop navBarHeight: number = 0;
   @Prop immersiveLightEnabled: boolean = true;
@@ -18,7 +19,7 @@ export struct NotifyEditActionBar {
       Text($r('app.string.common_cancel')).fontSize(15)
         .fontColor($r('app.color.color_text_tertiary')).onClick(() => this.onCancel());
       Blank();
-      Text(this.selectedCount === this.messageCount ? $r('app.string.ntf_deselect_all') :
+      Text(this.allSelected ? $r('app.string.ntf_deselect_all') :
         $r('app.string.ntf_select_all')).fontSize(15)
         .fontColor($r('app.color.color_text_tertiary')).padding({ right: 16 }).onClick(() => this.onToggleAll());
       Text(this.exporting ? $r('app.string.ntf_exporting') :

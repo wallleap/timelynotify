@@ -202,3 +202,45 @@ for (const mode of ['all', 'group']) {
     }
   }
 }
+
+for (const staleTotal of [1, 2]) {
+  test(`原始选择数量达到旧总数${staleTotal}但缺少有效身份时，应补全而非取消`, async () => {
+    const f = fixture(); f.view.totalCachedCount = staleTotal; f.view.selectedIds = ['a', 'expired-c'];
+    const pending = f.view.toggleAllSelection();
+    assert.equal(f.pending.length, 1, '必须读取实际身份，不能按数量直接取消');
+    f.pending[0].resolve(['a', 'b']); await pending;
+    assert.deepEqual(Array.from(f.view.selectedIds), ['a', 'b']);
+  });
+}
+
+test('有效身份全部已选才取消，忽略顺序、残留身份及过时总数', async () => {
+  const f = fixture(); f.view.totalCachedCount = 100;
+  f.view.selectedIds = ['b', 'a', 'deleted'];
+  const pending = f.view.toggleAllSelection();
+  f.pending[0].resolve(['a', 'b']); await pending;
+  assert.equal(f.view.selectedIds.length, 0);
+});
+
+for (const failure of ['null', 'throw']) {
+  test(`原先看似全部已选时${failure}仍保留选择并提示，重试成功才取消`, async () => {
+    const f = fixture(); f.view.totalCachedCount = 2; f.view.selectedIds = ['a', 'b'];
+    const before = f.view.selectedIds;
+    const first = f.view.toggleAllSelection();
+    assert.equal(f.pending.length, 1);
+    if (failure === 'null') f.pending[0].resolve(null);
+    else f.pending[0].reject(new Error('test-read-failed'));
+    await first;
+    assert.equal(f.view.selectedIds, before);
+    assert.deepEqual(f.notices, ['app.string.notify_load_failed_retry']);
+    const retry = f.view.toggleAllSelection();
+    f.pending[1].resolve(['a', 'b']); await retry;
+    assert.equal(f.view.selectedIds.length, 0);
+  });
+}
+
+test('当前库为空时清理残留选择，不退出多选', async () => {
+  const f = fixture(); f.view.selectedIds = ['deleted']; f.view.totalCachedCount = 0;
+  const pending = f.view.toggleAllSelection(); f.pending[0].resolve([]); await pending;
+  assert.equal(f.view.selectedIds.length, 0);
+  assert.equal(f.view.isEditing, true);
+});
