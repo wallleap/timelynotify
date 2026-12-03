@@ -77,13 +77,22 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 快速切换按调用顺序处理，最后一次失败时保留上一项成功选择；目标在排队期间已删除时返回 `false`，不注册已删服务。回归同时覆盖“切换后删除”的回退及“添加后切换”的最终列表与选中项。保护仍为进程内补偿，不保证其它 Preferences 写入互斥或中断恢复的原子性。
 
-本节只覆盖管理器及已有等待布尔结果的调用方。通知服务弹窗仍会先切单服务视图并关闭，再异步调用切换；它的等待、失败提示和重试交互另行处理，不能将管理器验证表述为该弹窗已修复。
+通知服务弹窗等待 `switchTo()` 保存确认，并复核目标仍是当前服务，成功后才关闭聚合并关窗；失败或异常复用中英文“操作失败”提示，保留弹窗与原显示范围供重试。选择当前项也等待管理器确认，不能绕过待恢复门禁。等待期间禁用选项连点，失败后解除忙状态；“全部通知”在没有等待请求时保留原行为。
+
+主动关闭或离场会废弃旧 UI 回调，不再由迟到结果提示、改变显示范围或再次关窗；重新打开后，旧请求也不能清除新请求的忙状态。该机制不取消已进入管理器的保存，关闭后当前服务 ID 仍可能保存完成。显示范围偏好仍沿用 `setViewAllMode()`，其写盘结果确认不属于本次弹窗修改。
 
 `scripts/server-switch.test.cjs` 转译真实管理器，使用内存／磁盘 Preferences 和注册替身，验证 put、flush、异常、恢复失败、快速切换、删除排队及注册启动时机。无需联网或真实凭据，不验证设备存储故障及弹窗交互：
 
 ```bash
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/server-switch.test.cjs scripts/server-add.test.cjs scripts/server-delete.test.cjs
+```
+
+`scripts/server-switch-dialog.test.cjs` 提取实际弹窗生命周期、选择及关闭方法，以可控管理器替身覆盖失败保留、连点、当前项确认、关闭／重开后的迟到结果和重试。不加载 ArkUI，不替代设备上的弹窗和禁用状态视觉验证：
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/server-switch-dialog.test.cjs
 ```
 
 ## 防止测试自身误判的回归

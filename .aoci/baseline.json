@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-03T00:11:01Z",
+  "updated_at": "2026-12-03T00:28:18Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "6f07ab5570e8f8b8a91fe0532e3703b47512af1d680c48b1a2e679ca209db2a8",
-      "size": 10201,
-      "normalized_sha256": "6f07ab5570e8f8b8a91fe0532e3703b47512af1d680c48b1a2e679ca209db2a8"
+      "sha256": "ee3e5a190184a6ecf7d63f313acbaa5930f1f21e7d068f7c536b2acaaa5ef379",
+      "size": 11204,
+      "normalized_sha256": "ee3e5a190184a6ecf7d63f313acbaa5930f1f21e7d068f7c536b2acaaa5ef379"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "0d889b642587cead2b0880303d5911cdf9dc6d723e76821d84ed5d1eff2b9410",
-      "size": 68645,
-      "normalized_sha256": "0d889b642587cead2b0880303d5911cdf9dc6d723e76821d84ed5d1eff2b9410"
+      "sha256": "dfbfc31f8f5c20da7ff4ed3589c56173f2d0eef62d9ae5f2c95f33ed4f79435b",
+      "size": 69150,
+      "normalized_sha256": "dfbfc31f8f5c20da7ff4ed3589c56173f2d0eef62d9ae5f2c95f33ed4f79435b"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -602,9 +602,9 @@
     },
     "entry/src/main/ets/components/notify/ServerSwitchDialog.ets": {
       "role": "index",
-      "sha256": "631f1c2cafbaf317a4cece000ef89a2348977381e30385541ba8e1e1f01a396d",
-      "size": 11492,
-      "normalized_sha256": "631f1c2cafbaf317a4cece000ef89a2348977381e30385541ba8e1e1f01a396d"
+      "sha256": "d28d2179a97125514fad4c1c0eb984c381b4df840062af714377562fd67bb2a0",
+      "size": 13207,
+      "normalized_sha256": "d28d2179a97125514fad4c1c0eb984c381b4df840062af714377562fd67bb2a0"
     },
     "entry/src/main/ets/components/server/AddServerDialog.ets": {
       "role": "index",
@@ -1876,6 +1876,12 @@
       "sha256": "84579cd79d2dbd9cbd0fcacee113583246c76d361410bfc359cd28eafd44b832",
       "size": 11903,
       "normalized_sha256": "84579cd79d2dbd9cbd0fcacee113583246c76d361410bfc359cd28eafd44b832"
+    },
+    "scripts/server-switch-dialog.test.cjs": {
+      "role": "index",
+      "sha256": "5c8a806114674eae3359a5c217040fa6d7016a1d49b7cc441829ee9705b0c3a3",
+      "size": 7625,
+      "normalized_sha256": "5c8a806114674eae3359a5c217040fa6d7016a1d49b7cc441829ee9705b0c3a3"
     },
     "scripts/server-switch.test.cjs": {
       "role": "index",

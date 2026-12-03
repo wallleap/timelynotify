@@ -2,6 +2,7 @@ import { hdsMaterial, HdsNavigation, HdsNavigationTitleMode, IconStyleMode } fro
 import { AppContextStore } from '../../common/AppContextStore';
 import { ServerEntry } from '../../model/ServerEntry';
 import { ServerManager } from '../../services/ServerManager';
+import showToast from '../showToast';
 import { extractHost } from '../../utils/ServerUrlUtil';
 import { KEY_IMMERSIVE_LIGHT_ENABLED, KEY_MATERIAL_LOADED, shouldUseLoadedMaterialStyle,
   shouldUseSystemMaterialPath } from '../../utils/ImmersiveUtil';
@@ -45,24 +46,35 @@ export struct ServerSwitchDialog {
   @State serverList: ServerEntry[] = [];
   @State currentId: string = '';
   @State viewAll: boolean = true;
+  @State private switching: boolean = false;
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) private immersiveLightEnabled: boolean = true;
   @StorageProp(KEY_MATERIAL_LOADED) private immersiveMaterialLoaded: boolean = false;
   private listScroller: Scroller = new Scroller();
   private onChange: ((list: ServerEntry[], curId: string) => void) | null = null;
+  // 关闭或离场使等待中的 UI 回调失效；已进入管理器的持久化请求不在此取消。
+  private dialogActive: boolean = false;
+  private selectionGeneration: number = 0;
 
   aboutToAppear(): void {
+    this.dialogActive = true;
+    this.selectionGeneration++;
+    this.switching = false;
     this.refresh();
     const mgr: ServerManager = ServerManager.getInstance();
     // 服务器列表/当前选中在弹窗开启期间被其它链路变更时保持回显一致
     this.onChange = (_list: ServerEntry[], _curId: string): void => {
-      this.refresh();
+      if (this.dialogActive) this.refresh();
     };
     mgr.addChangeListener(this.onChange);
   }
 
   aboutToDisappear(): void {
+    this.dialogActive = false;
+    this.selectionGeneration++;
+    this.switching = false;
     if (this.onChange) {
       ServerManager.getInstance().removeChangeListener(this.onChange);
+      this.onChange = null;
     }
   }
 
@@ -84,30 +96,50 @@ export struct ServerSwitchDialog {
 
   /** 选择「全部通知」：进入聚合视图并关闭弹窗 */
   private selectAll(): void {
+    if (!this.dialogActive || this.switching) return;
     if (!this.viewAll) {
       ServerManager.getInstance().setViewAllMode(true);
     }
     this.close();
   }
 
-  /** 选择某服务器：切到单服务器视图（关闭聚合）并切换当前服务器，然后关闭弹窗 */
-  private selectServer(server: ServerEntry): void {
-    const mgr: ServerManager = ServerManager.getInstance();
-    if (mgr.getViewAllMode()) {
-      mgr.setViewAllMode(false);
+  /** 等待选中项保存成功再关闭聚合；失败保留弹窗及原显示范围供重试。 */
+  private async selectServer(server: ServerEntry): Promise<void> {
+    if (!this.dialogActive || this.switching) return;
+    this.switching = true;
+    const generation: number = ++this.selectionGeneration;
+    try {
+      const mgr: ServerManager = ServerManager.getInstance();
+      // 当前项也调用管理器，不能绕过待恢复分区的确认。
+      const saved: boolean = await mgr.switchTo(null, server.id);
+      if (!this.dialogActive || generation !== this.selectionGeneration) return;
+      if (!saved || mgr.getCurrentServer()?.id !== server.id) {
+        showToast(this.getUIContext(), $r('app.string.notify_operation_failed'));
+        return;
+      }
+      if (mgr.getViewAllMode()) mgr.setViewAllMode(false);
+      this.close();
+    } catch (_err) {
+      // 不显示异常正文，避免服务器地址、Token 等内容进入提示。
+      if (this.dialogActive && generation === this.selectionGeneration) {
+        showToast(this.getUIContext(), $r('app.string.notify_operation_failed'));
+      }
+    } finally {
+      // 老请求不能清除重新打开后的新请求忙状态。
+      if (generation === this.selectionGeneration) this.switching = false;
     }
-    if (server.id !== this.currentId) {
-      // fire-and-forget：切换结果经 ServerManager listener 通知 NotifyView 刷新
-      mgr.switchTo(null, server.id);
-    }
-    this.close();
   }
 
   private close(): void {
+    const wasActive: boolean = this.dialogActive;
+    this.dialogActive = false;
+    const generation: number = ++this.selectionGeneration;
+    this.switching = false;
     try {
       this.controller.close();
     } catch (_err) {
-      // 关闭竞态时忽略
+      // 关闭失败且组件仍在时允许继续操作，已失效的旧回调仍不得回写。
+      if (generation === this.selectionGeneration) this.dialogActive = wasActive;
     }
   }
 
@@ -177,6 +209,7 @@ export struct ServerSwitchDialog {
       // 深色下 color_border_subtle 与暗面板对比不足，未选中行用 default 勾边
       color: selected ? $r('app.color.color_brand') : $r('app.color.color_border_default')
     })
+    .enabled(!this.switching)
     .onClick(() => {
       onTap();
     });
