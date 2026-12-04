@@ -226,7 +226,8 @@ export struct DecryptionSettingsDialog {
       .layoutWeight(1)
       .scrollBar(BarState.Auto)
       .edgeEffect(EdgeEffect.Spring)
-      .clip(showFallbackTitle);
+      // 正文必须裁剪到滚动视口，避免沉浸分支的底部内容穿过固定操作区。
+      .clip(true);
 
       Row({ space: 8 }) {
         Button($r('app.string.common_cancel'))

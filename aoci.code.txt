@@ -13,7 +13,7 @@ hvigorfile.ts[FV5T]: F:接入Hvigor应用级内置构建任务 | R:code:entry/hv
 oh-package-lock.json5[FV5T]: F:锁定Hypium与Hamock开发依赖版本来源及完整性 | R:code:oh-package.json5 | A:lockfileVersion3 | S:自动生成锁文件由OHPM维护，不能手动改写
 oh-package.json5[FV6T]: F:声明OHPM工程模型、空运行依赖与官方测试开发依赖 | R:code:oh-package-lock.json5 | A:Hypium1.0.25、Hamock1.0.0 | S:无第三方运行依赖不代表没有测试依赖
 .gitmodules[FV6T]: F:声明docs-source文档仓库子模块的检出位置和远程来源 | R:code:scripts/package-local-docs.cjs | A:docs-source | S:文档版本由父仓库gitlink固定，构建应检出该版本而非远端最新分支
-TESTING.md[SQ6M]: F:说明CI及通知设置保存边界，记录市场复查和服务页缺失解密Key受控恢复验证 | R:code:scripts/encryption-config.test.cjs,code:scripts/encryption-recovery-dialog.test.cjs,code:scripts/app-update.test.cjs | A:Hypium、hdc与Node运行步骤 | S:Node替身不等于设备；恢复仅服务页，不能找回秘密或证明备份恢复；补偿限进程内，仍需亮暗交互验证
+TESTING.md[SQ6M]: F:说明CI及通知设置保存边界，记录缺失Key恢复回归与解密弹窗正文裁剪的模拟器实测 | R:code:scripts/encryption-config.test.cjs,code:scripts/encryption-recovery-dialog.test.cjs,code:scripts/app-update.test.cjs | A:Hypium、hdc与Node运行步骤 | S:Node不等于设备；竖屏模拟器仅实测普通配置亮暗裁剪取消，不含缺失恢复、真机、横屏键盘或降级分支
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/scripts/===
 check-immersive-boundary.sh[TQ7T]: F:扫描 ArkTS 代码并阻止组件绕过沉浸材质工具边界 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:脚本参数为可选源码根目录 | S:仅 ImmersiveUtil 可做能力判断与材质实例化；命中违规退出1，扫描错误退出2
@@ -63,7 +63,7 @@ Constant.ets[CG7T]: F:集中声明主页导航同步、编辑搜索返回、更�
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/components/===
 ClientTokenDialog.ets[CU6S]: F:提供多语言Client Token输入保存与本地部署文档入口，统一处理保存失败重试 | R:code:entry/src/main/ets/services/NotifyMessageService.ets,code:entry/src/main/ets/services/ExternalLinkService.ets | A:ClientTokenDialog、saveToken、onOpenDocs | S:保存false或异常均保留弹窗输入，不发onSaved；保存中禁用输入按钮；跳文档先关自身，服务页可接管收Sheet；路由标题先解析字符串
 DangerConfirmDialog.ets[CU5T]: F:提供支持ResourceStr的危险操作确认弹窗，固定标题按钮并滚动说明 | R:- | A:DangerConfirmDialog、onResult | S:关闭由持有controller的创建方完成，组件只返回选择
-DecryptionSettingsDialog.ets[CU8L]: F:以多语言单栏弹窗编辑AES配置，区分缺失恢复和阻止编辑并确认危险操作 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:loadConfig/loadEditState、onSave/onClear、onRecover/onClearMissing | S:显示后异步加载；标题底栏固定Hds强制Stack；普通入口兼容原配置加载；缺失保存清除均确认，关闭开关仍验完整Key；确认即占忙，离场不再提交；随机Key仅候选
+DecryptionSettingsDialog.ets[CU8L]: F:以多语言单栏弹窗编辑AES配置，区分缺失恢复和阻止编辑并确认危险操作 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:loadConfig/loadEditState、onSave/onClear、onRecover/onClearMissing | S:显示后异步读；Hds强制Stack，正文两分支均裁剪以隔离固定底栏；保留标题材质滚动绑定；缺失保存清除均确认，关闭仍验完整Key；确认即占忙，离场不再提交；随机Key仅候选
 ServerActionDialogs.ets[CU7L]: F:提供多语言服务器操作重命名及Key重置还原弹窗，保护域名防窥并固定操作菜单单栏 | R:code:entry/src/main/ets/components/DangerConfirmDialog.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets,code:entry/src/main/ets/services/AntiPeepService.ets | A:ServerActionMenuDialog、ServerRenameDialog、ServerKeyDialog | S:目标外部持有；Key留空二次确认后生成、有值还原；重命名仅域名说明模糊禁朗读；Hds操作菜单强制Stack
 showToast.ets[CU5T]: F:统一支持ResourceStr的Toast显示并在沉浸材质不可用时降级 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:showToast | S:不可静态导入uiMaterial，避免API23加载崩溃
 ListStatusFooter.ets[CU5T]: F:统一列表分页空结果的加载失败更多结束提示，支持资源文案 | R:- | A:ListStatusFooter、loading、hasMore、failed、rowHeight、loadingText/failureText/emptyText | S:仅展示状态，ListItem及点击由调用方保留；加载优先失败再判断下一页

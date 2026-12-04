@@ -221,3 +221,11 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
   node --test scripts/encryption-config.test.cjs scripts/encryption-recovery-dialog.test.cjs
 ```
+
+## 解密弹窗正文与固定操作区边界
+
+正文 Scroll 在沉浸与降级分支都启用视口裁剪，防止初始溢出内容或回弹绘制穿过底部固定“取消／保存”区域；标题栏材质、GRADIENT_BLUR 配置和 Scroller 绑定保留，正文及操作区不新增背景遮罩。底部 IV 说明和清除入口通过正文滚动查看，不要求首屏显示全部内容。
+
+2026-12-04 在在线模拟器的 1320×2856 竖屏、默认服务未配置 Key 的状态下，已检查沉浸分支亮色初始、滚动触底及回顶，以及深色初始和触底：正文不再穿过固定按钮区，IV 说明及清除入口可完整滚入按钮上方，透明材质背景仍可见；取消后返回服务详情。主题由“跟随系统”临时改为深色，检查后已恢复，未填写或保存解密 Key。本次通过 HAP 编译、沉浸边界检查及 58 项解密服务／弹窗回归；布局回归以模拟器控件树及截图核对为主，未新增只断言 `.clip(true)` 文本的测试。
+
+上述实测不覆盖真机、横屏、其它字号、键盘弹出、非沉浸降级分支或缺失 Key 提示增加后的长内容布局；也不证明真实资产缺失恢复及危险确认已在设备上执行。后续新增长说明时，应再次检查初始、滚动、回弹、底部及亮暗主题。
