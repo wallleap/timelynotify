@@ -22,6 +22,15 @@ const TAG: string = 'NotifySettingsSec';
 export struct NotifySettingsSection {
   // 应用内订阅通知偏好；系统通知权限由 MineView 顶部卡片单独管理。
   @State notifyEnabled: boolean = false;
+  // Toggle 视觉值与已保存状态分开，等待确认或写盘时不提前发布说明状态。
+  @State notifyToggleValue: boolean = false;
+  @State notifyLoading: boolean = true;
+  @State notifyBusy: boolean = false;
+  private notifyReadGeneration: number = 0;
+  private notifyPreferenceValue: string = '';
+  // 写入失败可能留下 Preferences 内存候选，恢复完成前不接收新的候选保存。
+  private notifyRestorePending: boolean = false;
+  private notifyRestoreValue: string = '';
   // 是否正在执行通知导出（读取本地缓存 + 保存全程置 true，防止重复触发）
   @State exporting: boolean = false;
   // 复用主页可见状态，不由父页面维护第二套导出生命周期。
@@ -40,6 +49,7 @@ export struct NotifySettingsSection {
   aboutToDisappear() {
     this.exportViewMounted = false;
     this.exportPresentationGeneration++;
+    this.notifyReadGeneration++;
   }
 
   /** 隐藏或离开“我的”使旧提示失效，不取消文件保存或提前解除忙状态。 */
@@ -63,7 +73,8 @@ export struct NotifySettingsSection {
           icon: $r('app.media.bell_dot'),
           descriptionColor: this.notifyEnabled ? $r('app.color.color_brand') : $r('app.color.color_text_hint')
         }) {
-          Toggle({ type: ToggleType.Switch, isOn: this.notifyEnabled })
+          Toggle({ type: ToggleType.Switch, isOn: this.notifyToggleValue })
+            .enabled(!this.notifyLoading && !this.notifyBusy)
             .selectedColor($r('app.color.color_brand'))
             .onChange((isOn: boolean) => {
               this.onNotifyToggle(isOn);
@@ -117,50 +128,96 @@ export struct NotifySettingsSection {
     }
   }
 
-  // 读取持久化的订阅通知开关状态（纯本地存储，不调系统 API）
+  /** 读取已保存偏好；旧读取或保存中的内存候选不能覆盖当前确认状态。 */
   private async refreshNotifyEnabled(): Promise<void> {
-    const v: string = await PreferencesUtil.getString(null, PreferencesUtil.KEY_NOTIFY_ENABLED, '');
-    this.notifyEnabled = v === 'true';
-  }
-
-  // 开关切换：弹应用内确认对话框（仅为合规提示，不调系统 API）
-  // 真正的通知开关由 MineView 顶部权限卡片控制系统层
-  //
-  // 判断逻辑：Toggle.onChange 可能在两种场景被触发——
-  //   1. 用户点击：传入的 isOn 与当前 this.notifyEnabled 相反（Toggle 翻转）
-  //   2. 程序化赋值：传入的 isOn 与当前 this.notifyEnabled 相同（Toggle 同步到已有值）
-  // 只有场景 1 才需要弹窗，场景 2 直接跳过
-  private onNotifyToggle(isOn: boolean): void {
-    if (isOn === this.notifyEnabled) {
+    const generation: number = ++this.notifyReadGeneration;
+    if (this.notifyBusy || this.notifyRestorePending) {
+      this.notifyLoading = false;
       return;
     }
+    this.notifyLoading = true;
+    try {
+      const value: string = await PreferencesUtil.getString(null, PreferencesUtil.KEY_NOTIFY_ENABLED, '');
+      if (generation !== this.notifyReadGeneration || this.notifyBusy || this.notifyRestorePending) return;
+      this.notifyPreferenceValue = value;
+      this.notifyEnabled = value === 'true';
+      this.notifyToggleValue = this.notifyEnabled;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, '读取订阅偏好失败：%{public}s', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (generation === this.notifyReadGeneration) this.notifyLoading = false;
+    }
+  }
+
+  /** 所有保存与恢复都检查布尔确认，意外拒绝也统一视为失败。 */
+  private async writeNotifyPreference(value: string): Promise<boolean> {
+    try {
+      return await PreferencesUtil.putString(null, PreferencesUtil.KEY_NOTIFY_ENABLED, value);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, '写入订阅偏好失败：%{public}s', err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }
+
+  /** 补偿原字符串值；失败保留待恢复门禁，仅当前组件运行期间有效。 */
+  private async restoreNotifyPreference(): Promise<boolean> {
+    if (!this.notifyRestorePending) return true;
+    if (!(await this.writeNotifyPreference(this.notifyRestoreValue))) return false;
+    this.notifyRestorePending = false;
+    return true;
+  }
+
+  /** 仅更改本地订阅偏好；初始化、确认与保存期间禁重复，系统通知权限仍由 MineView 管理。 */
+  private async onNotifyToggle(isOn: boolean): Promise<void> {
+    if (this.notifyLoading || this.notifyBusy || isOn === this.notifyEnabled) return;
     const uiCtx: UIContext = this.getUIContext();
-    const onButtons: promptAction.Button[] = [{ text: $r('app.string.mine_notifyset_reject'), color: $r('app.color.color_text_tertiary') },
-      { text: $r('app.string.mine_notifyset_accept'), color: $r('app.color.color_brand') },];
-    const offButtons: promptAction.Button[] = [{ text: $r('app.string.mine_notifyset_keep'), color: $r('app.color.color_text_tertiary') },
-      { text: $r('app.string.mine_notifyset_stop'), color: $r('app.color.color_brand') },];
-    uiCtx.getPromptAction().showDialog({
-      title: isOn ? $r('app.string.mine_notifyset_sub_on') : $r('app.string.mine_notifyset_sub_off'),
-      message: isOn ? $r('app.string.mine_notifyset_sub_on_msg') : $r('app.string.mine_notifyset_sub_off_msg'),
-      buttons: isOn ? onButtons : offButtons,
-      // API 26+ 且开关开启时系统确认框走统一的 THICK 沉浸材质，旧系统缺省纯色
-      systemMaterial: getDialogMaterial(),
-    }, (err: BusinessError, result: promptAction.ShowDialogSuccessResponse) => {
-      if (err) {
-        hilog.warn(DOMAIN, TAG, 'showDialog 失败：%{public}s', err.message); // 弹窗异常关闭，Toggle 需回滚到实际状态
-        this.notifyEnabled = isOn;
-        this.notifyEnabled = !isOn;
+    this.notifyBusy = true;
+    this.notifyToggleValue = isOn;
+    try {
+      if (!(await this.restoreNotifyPreference())) {
+        showToast(uiCtx, $r('app.string.notify_save_failed'));
         return;
       }
-      if (result.index === 1) { // 确认：写盘 + 翻转本地状态（纯 UI 层；系统通知权限由 MineView 顶部卡片控制）
-        this.notifyEnabled = isOn;
-        PreferencesUtil.putString(null, PreferencesUtil.KEY_NOTIFY_ENABLED, isOn ? 'true' : 'false');
+      const confirmed: boolean = await new Promise<boolean>((resolve: (confirmed: boolean) => void) => {
+        const onButtons: promptAction.Button[] = [
+          { text: $r('app.string.mine_notifyset_reject'), color: $r('app.color.color_text_tertiary') },
+          { text: $r('app.string.mine_notifyset_accept'), color: $r('app.color.color_brand') }];
+        const offButtons: promptAction.Button[] = [
+          { text: $r('app.string.mine_notifyset_keep'), color: $r('app.color.color_text_tertiary') },
+          { text: $r('app.string.mine_notifyset_stop'), color: $r('app.color.color_brand') }];
+        uiCtx.getPromptAction().showDialog({
+          title: isOn ? $r('app.string.mine_notifyset_sub_on') : $r('app.string.mine_notifyset_sub_off'),
+          message: isOn ? $r('app.string.mine_notifyset_sub_on_msg') : $r('app.string.mine_notifyset_sub_off_msg'),
+          buttons: isOn ? onButtons : offButtons,
+          systemMaterial: getDialogMaterial(),
+        }, (err: BusinessError, result: promptAction.ShowDialogSuccessResponse) => {
+          if (err) {
+            hilog.warn(DOMAIN, TAG, 'showDialog 失败：%{public}s', err.message);
+            resolve(false);
+            return;
+          }
+          resolve(result.index === 1);
+        });
+      });
+      if (!confirmed) return;
+      // 写前保留原字符串，即使 put 成功而 flush 失败也必须恢复原值。
+      this.notifyRestoreValue = this.notifyPreferenceValue;
+      this.notifyRestorePending = true;
+      if (!(await this.writeNotifyPreference(isOn ? 'true' : 'false'))) {
+        await this.restoreNotifyPreference();
+        showToast(uiCtx, $r('app.string.notify_save_failed'));
         return;
-      } // 取消/拒绝：notifyEnabled 未变化，Toggle 不会自动回滚，需强制同步
-      // 先设为点击值（匹配 Toggle 当前视觉），再还原实际值触发重渲染
+      }
+      this.notifyPreferenceValue = isOn ? 'true' : 'false';
+      this.notifyRestorePending = false;
       this.notifyEnabled = isOn;
-      this.notifyEnabled = !isOn;
-    });
+    } catch (err) {
+      // 包括系统确认框同步抛错；回调和保存拒绝均已在各自边界收口。
+      hilog.warn(DOMAIN, TAG, '订阅确认失败：%{public}s', err instanceof Error ? err.message : String(err));
+    } finally {
+      this.notifyToggleValue = this.notifyEnabled;
+      this.notifyBusy = false;
+    }
   }
 
   // 导出所有来源的本地通知：调 NotifyExportService.exportAll（读取 + 保存 + 写文件）

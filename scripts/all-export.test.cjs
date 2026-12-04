@@ -203,3 +203,151 @@ test('组件重建后旧导出不提示且不清除新组件实际导出的忙�
   assert.equal(f.state.toasts[0].id, 'app.string.mine_notifyset_exported');
   assert.equal(next.exporting, false);
 });
+
+/** 订阅偏好使用独立内存／磁盘替身，模拟 put 后 flush 失败，不触碰用户偏好。 */
+function subscriptionFixture(initial = 'false') {
+  const state = { memory: initial, disk: initial, reads: 0, writes: [], actions: [], dialogs: [], toasts: [], readHold: null };
+  const names = ['refreshNotifyEnabled', 'onNotifyToggle', 'restoreNotifyPreference', 'writeNotifyPreference', 'aboutToDisappear'];
+  const methods = names.map(name => {
+    const match = new RegExp(`^  (?:private )?(?:async )?${name}\\(`, 'm').exec(viewSource);
+    return match ? viewSource.slice(match.index, viewSource.indexOf('\n  }', match.index) + 4) : '';
+  }).join('\n');
+  const { View } = evaluate(`class View { ${methods} }; exports.View=View;`, {
+    DOMAIN: 0, TAG: 'test', hilog: { warn() {} }, getDialogMaterial: () => undefined,
+    $r: id => ({ id }), showToast: (_ctx, value) => state.toasts.push(value.id),
+    PreferencesUtil: { KEY_NOTIFY_ENABLED: 'notify_enabled',
+      getString: async () => { state.reads++; const value = state.memory; if (state.readHold) await state.readHold; return value; },
+      putString: async (_ctx, _key, value) => {
+        state.writes.push(value); const action = state.actions.shift() || {};
+        if (action.hold) await action.hold;
+        if (action.fail === 'before') return false;
+        state.memory = value;
+        if (action.fail === 'put') return false;
+        if (action.fail === 'throw') throw new Error('test-flush');
+        state.disk = state.memory;
+        return action.fail !== 'after-flush';
+      }
+    }
+  });
+  const view = new View();
+  Object.assign(view, { notifyEnabled: false, notifyToggleValue: false, notifyLoading: true, notifyBusy: false,
+    notifyReadGeneration: 0, notifyPreferenceValue: '', notifyRestorePending: false, notifyRestoreValue: '',
+    exportViewMounted: true, exportPresentationGeneration: 0,
+    getUIContext: () => ({ getPromptAction: () => ({ showDialog: (options, callback) => {
+      state.dialogs.push({ options, callback });
+    } }) }) });
+  const answer = async (index = 1, error = null) => {
+    await tick();
+    assert.ok(state.dialogs.length > 0, '等待真实确认流程打开弹窗');
+    state.dialogs.at(-1).callback(error, { index });
+  };
+  return { view, state, answer, load: () => view.refreshNotifyEnabled() };
+}
+// 等待当前任务的 Promise 队列完成，允许恢复写入先于确认框执行。
+const tick = () => new Promise(setImmediate);
+
+for (const initial of ['false', 'true', '']) {
+  test(`订阅偏好从${initial || '缺省'}切换时，保存确认后才更新说明状态`, async () => {
+    const f = subscriptionFixture(initial); await f.load();
+    let release; f.state.actions.push({ hold: new Promise(resolve => { release = resolve; }) });
+    const target = initial !== 'true';
+    const operation = f.view.onNotifyToggle(target); await f.answer(); await tick();
+    assert.equal(f.view.notifyEnabled, !target);
+    release(); await operation; await tick();
+    assert.equal(f.view.notifyEnabled, target);
+    assert.equal(f.view.notifyToggleValue, target);
+    assert.equal(f.state.disk, String(target));
+    assert.equal(f.view.notifyBusy, false);
+  });
+}
+
+for (const fail of ['before', 'put', 'throw', 'after-flush']) {
+  test(`订阅保存${fail}失败恢复原内存和磁盘，界面保留旧值并提示，可重试`, async () => {
+    const f = subscriptionFixture(); await f.load();
+    f.state.actions.push({ fail });
+    const operation = f.view.onNotifyToggle(true); await f.answer(); await operation; await tick();
+    assert.equal(f.view.notifyEnabled, false);
+    assert.equal(f.view.notifyToggleValue, false);
+    assert.equal(f.state.memory, 'false'); assert.equal(f.state.disk, 'false');
+    assert.deepEqual(f.state.writes, ['true', 'false']);
+    assert.deepEqual(f.state.toasts, ['app.string.notify_save_failed']);
+    assert.equal(f.view.notifyRestorePending, false);
+    const retry = f.view.onNotifyToggle(true); await f.answer(); await retry;
+    assert.equal(f.state.disk, 'true'); assert.equal(f.view.notifyEnabled, true);
+  });
+}
+
+test('恢复未成时下次先补恢复，恢复仍失败不打开新确认或写入新候选', async () => {
+  const f = subscriptionFixture(); await f.load();
+  f.state.actions.push({ fail: 'put' }, { fail: 'before' });
+  const first = f.view.onNotifyToggle(true); await f.answer(); await first; await tick();
+  assert.equal(f.view.notifyRestorePending, true);
+  f.state.actions.push({ fail: 'before' });
+  await f.view.onNotifyToggle(true);
+  assert.equal(f.state.dialogs.length, 1);
+  assert.deepEqual(f.state.writes, ['true', 'false', 'false']);
+  const retry = f.view.onNotifyToggle(true); await tick();
+  assert.equal(f.state.memory, 'false'); assert.equal(f.state.disk, 'false');
+  assert.equal(f.state.dialogs.length, 2);
+  await f.answer(); await retry;
+  assert.equal(f.view.notifyEnabled, true); assert.equal(f.view.notifyRestorePending, false);
+});
+
+for (const answer of ['cancel', 'error']) {
+  test(`订阅确认${answer}不写偏好，视觉恢复且释放忙状态`, async () => {
+    const f = subscriptionFixture(); await f.load();
+    const operation = f.view.onNotifyToggle(true);
+    await f.answer(0, answer === 'error' ? { message: 'test-dialog' } : null); await operation;
+    assert.deepEqual(f.state.writes, []); assert.equal(f.view.notifyEnabled, false);
+    assert.equal(f.view.notifyToggleValue, false); assert.equal(f.view.notifyBusy, false);
+  });
+}
+
+test('订阅读取未完成前不允许弹窗，较旧读取不能覆盖较新快照', async () => {
+  const f = subscriptionFixture('true'); let release;
+  f.state.readHold = new Promise(resolve => { release = resolve; });
+  const old = f.load();
+  await f.view.onNotifyToggle(true);
+  assert.equal(f.state.dialogs.length, 0);
+  f.state.readHold = null; f.state.memory = 'false'; await f.load();
+  release(); await old;
+  assert.equal(f.view.notifyEnabled, false); assert.equal(f.view.notifyLoading, false);
+});
+
+test('订阅确认和保存期间的重复事件只产生一次弹窗及写入', async () => {
+  const f = subscriptionFixture(); await f.load();
+  let release; f.state.actions.push({ hold: new Promise(resolve => { release = resolve; }) });
+  const first = f.view.onNotifyToggle(true);
+  await f.view.onNotifyToggle(true); assert.equal(f.state.dialogs.length, 1);
+  await f.answer(); await tick();
+  await f.view.onNotifyToggle(true); assert.deepEqual(f.state.writes, ['true']);
+  // 保存中重读不能吸收尚未确认的 Preferences 内存候选。
+  await f.load(); assert.equal(f.state.reads, 1);
+  release(); await first;
+  assert.equal(f.view.notifyEnabled, true); assert.equal(f.view.notifyBusy, false);
+});
+
+for (const initial of ['true', '']) {
+  test(`保存失败补偿保留原字符串${initial || '空串'}，不把缺省或关闭方向改成其它值`, async () => {
+    const f = subscriptionFixture(initial); await f.load();
+    f.state.actions.push({ fail: 'put' });
+    const target = initial !== 'true'; const operation = f.view.onNotifyToggle(target);
+    await f.answer(); await operation;
+    assert.equal(f.view.notifyEnabled, !target); assert.equal(f.view.notifyToggleValue, !target);
+    assert.equal(f.state.memory, initial); assert.equal(f.state.disk, initial);
+    assert.deepEqual(f.state.writes, [String(target), initial]);
+  });
+}
+
+test('恢复待办期间重读不吸收失败写入的内存候选，卸载使旧读取失效', async () => {
+  const f = subscriptionFixture(); await f.load();
+  f.state.actions.push({ fail: 'put' }, { fail: 'before' });
+  const operation = f.view.onNotifyToggle(true); await f.answer(); await operation;
+  assert.equal(f.state.memory, 'true'); assert.equal(f.view.notifyRestorePending, true);
+  await f.load();
+  assert.equal(f.state.reads, 1); assert.equal(f.view.notifyEnabled, false);
+  const other = subscriptionFixture('true'); let release;
+  other.state.readHold = new Promise(resolve => { release = resolve; });
+  const read = other.load(); other.view.aboutToDisappear(); release(); await read;
+  assert.equal(other.view.notifyEnabled, false);
+});
