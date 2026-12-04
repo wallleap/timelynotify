@@ -206,3 +206,18 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 ```
 
 测试产物、设备日志和报告不纳入提交。报告应分别说明本地逻辑、设备测试编译、模拟器原生执行与真机验证结果。
+
+## 服务页解密 Key 缺失的受控恢复
+
+只有已保存非空 `keyRef` 且 Asset Store 明确返回不存在时，服务页解密设置才提示重新输入，并允许二次确认后保存或清除。读取不可用、元数据损坏、旧明文迁移未完成或补偿未完成时不提供恢复；普通 `save/remove` 的保护保持原样。通知页保留既有弹窗加载接口，恢复入口在服务页。恢复时即使关闭解密也必须提供算法、模式、Padding 和 UTF-8 字节长度有效的非空 Key。应优先输入原 Key；不同 Key 无法解密原有密文，应用不能找回遗失的秘密。
+
+回调固定打开时的服务器 ID；受控提交在原队列中处理，先完成待恢复元数据，再核验目标元数据快照和资产仍明确缺失。新资产创建后再次核验，只更新目标项并保留其它服务器最新原始字段；其它旧明文 Key 不在此路径中迁移。清除仅移除目标元数据，不删除旧资产或历史通知。配置变化、旧资产重新出现或读取不可用均拒绝提交，需重新打开检查。
+
+替换先创建独立资产再提交引用。写入失败尝试恢复提交前最新元数据；补偿确认后清理新候选，补偿未确认则保留新资产并沿用进程内门禁。恢复的旧快照本来就缺 Key，不代表找回旧秘密；中断后只能按实际磁盘配置读取，不能保证旧快照已恢复。该机制不提供跨进程 CAS、跨 Asset Store/Preferences 的崩溃原子事务或真实备份恢复保证，不改备份策略、权限或数据结构。成功后沿用重解密与同步重试，失败不启动该成功链路，也不改写历史明文。
+
+`scripts/encryption-config.test.cjs` 执行真实服务，以虚构 Key 和内存／磁盘存储替身覆盖状态区分、关闭时完整校验、过期快照、资产重新出现、并发目标变更、其它服务器字段保留、创建及 put/flush/异常失败、补偿门禁和重启读取。`scripts/encryption-recovery-dialog.test.cjs` 执行实际控制方法，验证二次确认、取消、确认期间连点、关闭后不提交、失败留窗重试及固定服务器回调。测试不读取真实凭据，不访问应用存储，不证明原生 Asset Store 错误、弹窗禁用视觉、沉浸滚动或备份恢复已在设备验证；仍需模拟器／真机检查亮暗主题与实际交互。
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/encryption-config.test.cjs scripts/encryption-recovery-dialog.test.cjs
+```

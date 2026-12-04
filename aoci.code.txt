@@ -13,7 +13,7 @@ hvigorfile.ts[FV5T]: F:接入Hvigor应用级内置构建任务 | R:code:entry/hv
 oh-package-lock.json5[FV5T]: F:锁定Hypium与Hamock开发依赖版本来源及完整性 | R:code:oh-package.json5 | A:lockfileVersion3 | S:自动生成锁文件由OHPM维护，不能手动改写
 oh-package.json5[FV6T]: F:声明OHPM工程模型、空运行依赖与官方测试开发依赖 | R:code:oh-package-lock.json5 | A:Hypium1.0.25、Hamock1.0.0 | S:无第三方运行依赖不代表没有测试依赖
 .gitmodules[FV6T]: F:声明docs-source文档仓库子模块的检出位置和远程来源 | R:code:scripts/package-local-docs.cjs | A:docs-source | S:文档版本由父仓库gitlink固定，构建应检出该版本而非远端最新分支
-TESTING.md[SQ6M]: F:说明CI、历史选择删除与设置保存边界，记录应用市场返回复查的成功确认和代次隔离验证 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/all-export.test.cjs,code:scripts/app-update.test.cjs,code:scripts/notify-history-scope.test.cjs | A:Hypium、hdc与Node运行步骤 | S:Node不等于设备；订阅补偿限当前组件非崩溃原子；市场复查失败留标记，旧在途请求不替代返回检测；SDK为替身，不联网或证明真实市场结果
+TESTING.md[SQ6M]: F:说明CI及通知设置保存边界，记录市场复查和服务页缺失解密Key受控恢复验证 | R:code:scripts/encryption-config.test.cjs,code:scripts/encryption-recovery-dialog.test.cjs,code:scripts/app-update.test.cjs | A:Hypium、hdc与Node运行步骤 | S:Node替身不等于设备；恢复仅服务页，不能找回秘密或证明备份恢复；补偿限进程内，仍需亮暗交互验证
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/scripts/===
 check-immersive-boundary.sh[TQ7T]: F:扫描 ArkTS 代码并阻止组件绕过沉浸材质工具边界 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:脚本参数为可选源码根目录 | S:仅 ImmersiveUtil 可做能力判断与材质实例化；命中违规退出1，扫描错误退出2
@@ -63,7 +63,7 @@ Constant.ets[CG7T]: F:集中声明主页导航同步、编辑搜索返回、更�
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/components/===
 ClientTokenDialog.ets[CU6S]: F:提供多语言Client Token输入保存与本地部署文档入口，统一处理保存失败重试 | R:code:entry/src/main/ets/services/NotifyMessageService.ets,code:entry/src/main/ets/services/ExternalLinkService.ets | A:ClientTokenDialog、saveToken、onOpenDocs | S:保存false或异常均保留弹窗输入，不发onSaved；保存中禁用输入按钮；跳文档先关自身，服务页可接管收Sheet；路由标题先解析字符串
 DangerConfirmDialog.ets[CU5T]: F:提供支持ResourceStr的危险操作确认弹窗，固定标题按钮并滚动说明 | R:- | A:DangerConfirmDialog、onResult | S:关闭由持有controller的创建方完成，组件只返回选择
-DecryptionSettingsDialog.ets[CU8L]: F:以多语言固定单栏弹窗编辑每服务器算法模式与密钥，确认危险配置变更 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:DecryptionSettingsDialog、loadConfig、onSave、onClear | S:显示后异步读配置；标题底栏固定，Hds强制Stack避免宽屏Split；改旧密钥算法或清除须二次确认，随机Key保存前仅候选
+DecryptionSettingsDialog.ets[CU8L]: F:以多语言单栏弹窗编辑AES配置，区分缺失恢复和阻止编辑并确认危险操作 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:loadConfig/loadEditState、onSave/onClear、onRecover/onClearMissing | S:显示后异步加载；标题底栏固定Hds强制Stack；普通入口兼容原配置加载；缺失保存清除均确认，关闭开关仍验完整Key；确认即占忙，离场不再提交；随机Key仅候选
 ServerActionDialogs.ets[CU7L]: F:提供多语言服务器操作重命名及Key重置还原弹窗，保护域名防窥并固定操作菜单单栏 | R:code:entry/src/main/ets/components/DangerConfirmDialog.ets,code:entry/src/main/ets/utils/ImmersiveUtil.ets,code:entry/src/main/ets/services/AntiPeepService.ets | A:ServerActionMenuDialog、ServerRenameDialog、ServerKeyDialog | S:目标外部持有；Key留空二次确认后生成、有值还原；重命名仅域名说明模糊禁朗读；Hds操作菜单强制Stack
 showToast.ets[CU5T]: F:统一支持ResourceStr的Toast显示并在沉浸材质不可用时降级 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:showToast | S:不可静态导入uiMaterial，避免API23加载崩溃
 ListStatusFooter.ets[CU5T]: F:统一列表分页空结果的加载失败更多结束提示，支持资源文案 | R:- | A:ListStatusFooter、loading、hasMore、failed、rowHeight、loadingText/failureText/emptyText | S:仅展示状态，ListItem及点击由调用方保留；加载优先失败再判断下一页
@@ -99,7 +99,7 @@ NotifyContextMenu.ets[CU6M]: F:在中上部固定通知预览，以位移缩放�
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/components/server/===
 AddServerDialog.ets[CU5S]: F:校验URL并按输入快照添加名称Token，处理失败重试及地址防窥 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/services/AntiPeepService.ets | A:AddServerDialog、onAdded | S:ping不验Token；失败留输入不关窗不回调，finally解忙并禁重复；防窥只模糊地址禁编辑复制朗读，其它字段清晰
 SampleCode.ets[CU6L]: F:独立选择服务展示复制GET/POST示例并测试推送，提供本地化反馈及地址防窥 | R:code:entry/src/main/ets/utils/TestPushExample.ets,code:entry/src/main/ets/services/DeviceRegisterService.ets,code:entry/src/main/ets/common/CodeBlock.ets | A:SampleCode | S:目标不改全局服务，缺Key复用注册；防窥逐Text模糊禁复制朗读，取Key后复查阻迟到复制；背景清晰
-ServerList.ets[AU7L]: F:以多语言管理服务器列表详情、鉴权加密配置及删除重命名，防窥保护地址 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/components/DecryptionSettingsDialog.ets,code:entry/src/main/ets/services/AntiPeepService.ets | A:ServerList | S:详情根不可填满，解密打开后读；防窥只模糊地址禁操作朗读，自定义名清晰；取Key后复查，关闭可用；手动还原传重绑标记
+ServerList.ets[AU7L]: F:管理服务器详情鉴权及解密设置，提供缺失Key手动恢复并保护地址 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/components/DecryptionSettingsDialog.ets | A:ServerList | S:详情不填满；解密显示后读，回调重解密固定原ID，成功才重试；防窥仅地址禁操作朗读；手动还原传重绑标记
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/components/settings/===
 SettingArrow.ets[CU3T]: F:提供设置行统一右侧箭头图标 | R:- | A:SettingArrow | S:-
@@ -135,7 +135,7 @@ ClipboardService.ets[IU5T]: F:封装系统纯文本剪贴板写入并返回成�
 DecryptedNotificationService.ets[IM7S]: F:发布解密后的本地通知和精确点击目标，按语言提供缺省标题正文 | R:code:entry/src/main/ets/utils/NotifyIdentity.ets,code:entry/src/main/ets/model/NotifyMessage.ets | A:DecryptedNotificationService.publish | S:稳定id和label避免重试堆叠；仅归档且实例可确认才打开详情，否则只进首页
 DeviceRegisterService.ets[AI8L]: F:获取Push Token，注册验证还原Key，确认身份写盘、补试Token重绑并隔离注册错误诊断 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/utils/HttpUtil.ets,code:entry/src/main/ets/utils/PreferencesUtil.ets | A:ensureRegistered、syncKeyForServer、refreshTokenIfNeeded、getRegistrationError | S:Key写盘并复核才交付；手动POST日常GET；Token限10s，连接失败不还原；重绑按固定Token目标回执补试，回执写失败可重复；诊断与任务共五项身份，查询固定普通标记，旧地址/Key及删除目标不交付旧错
 EncryptedNotificationResendService.ets[DC6T]: F:缓存并持久化归档加密通知的本地重发偏好 | R:code:entry/src/main/ets/utils/PreferencesUtil.ets | A:isEnabled、setEnabled | S:默认关闭；写盘成功才更新内存，非归档通知补发不受此开关影响
-EncryptionConfigService.ets[DS8M]: F:校验生成AES配置，串行迁移读写并以keyRef协调安全密钥与非敏感元数据 | R:code:entry/src/main/ets/services/EncryptionKeyStoreService.ets,code:entry/src/main/ets/model/EncryptionConfig.ets,code:entry/src/main/ets/utils/PreferencesUtil.ets | A:get、save、remove、generateKey、updateDeviceKey | S:新Key先独立保存，元数据提交后清旧Key；清除先去引用；写失败恢复旧快照，恢复失败留双Key并禁写；迁移未清理禁覆盖；队列与恢复仅进程内；清理失败可留孤立资产，旧格式可读但降级代码须保留keyRef
+EncryptionConfigService.ets[DS8L]: F:串行校验迁移AES配置，以keyRef协调资产元数据并提供明确缺失Key的独立恢复 | R:code:entry/src/main/ets/services/EncryptionKeyStoreService.ets,code:entry/src/main/ets/model/EncryptionConfig.ets,code:entry/src/main/ets/utils/PreferencesUtil.ets | A:get/save/remove、getForEditing、restoreMissingKey/clearMissingKey、generateKey、updateDeviceKey | S:普通缺Key仍禁写；恢复须非空引用且资产明确缺失，两次核目标快照，保其它原字段、不迁移旧Key；关闭仍验Key；清除不删旧资产；先新资产再引用，回滚未成保候选禁写；仅进程内，降级须读keyRef
 EncryptionKeyStoreService.ets[PS8S]: F:使用Asset Store按服务器与可选版本引用创建读取保存删除AES密钥 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets | A:create、get、put、remove | S:create返回UUID引用且冲突拒绝覆盖；空引用精确兼容固定别名并允许迁移覆盖；禁止同步，首次解锁后可访问；get空串为不存在，null为不可用或读取错误
 ExternalLinkService.ets[IU5T]: F:统一路由本站文档至本地阅读页，其余链接至网页，并本地化跳转失败提示 | R:code:entry/src/main/ets/services/LocalDocumentService.ets,code:entry/src/main/ets/pages/SharePage.ets | A:openSharePage、USE_DOCS_URL、PRIVACY_URL | S:文档URL只作身份不触发在线请求；隐私协议仍走网页
 FeedbackService.ets[IU5T]: F:构造本地化版本设备反馈邮件并拉起系统邮件编辑，失败回退复制邮箱 | R:code:entry/src/main/ets/services/ClipboardService.ets | A:sendFeedback、fallbackCopyEmail | S:仅拉起邮件编辑入口，不自动发送
@@ -173,7 +173,7 @@ module.json5[FC8S]: F:注册手机平板及2in1入口扩展路由、Push元数�
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/base/element/===
 color.json[FU6S]: F:定义亮色主题品牌、文本、玻璃背景、语义状态及文档行内代码淡橙背景色 | R:code:entry/src/main/resources/dark/element/color.json | A:color资源表 | S:新增颜色需同步暗色对应条目，透明度参与玻璃背板合成
 float.json[FU3T]: F:声明页面文本字号浮点资源 | R:- | A:page_text_font_size | S:-
-string.json[FL6L]: F:提供默认中文页面操作状态错误、权限、捐赠协议、语言及已选计数未知文案 | R:code:entry/src/main/resources/en_US/element/string.json,code:entry/src/main/module.json5 | A:string资源表、ntf_selected_progress_unknown | S:未知计数仅传总数，已知传选中与总数；格式参数须匹配；旧中文加密占位参与历史识别
+string.json[FL6L]: F:提供默认中文操作状态错误、权限协议及缺失解密Key恢复提示确认文案 | R:code:entry/src/main/resources/en_US/element/string.json,code:entry/src/main/module.json5 | A:string资源表 | S:未知计数仅传总数，已知传两数；格式参数须匹配；旧中文加密占位参与历史识别
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/base/media/===
 arrow_left.svg[CU3T]: F:提供返回方向的左箭头矢量图形 | R:- | A:- | S:-
@@ -259,7 +259,7 @@ release.cer[FI6T]: F:保存发布签名验证所用Huawei根CA证书 | R:code:bu
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/scripts/===
 package-local-docs.cjs[XV6S]: F:将固定清单文档编为章节JSON、本地图片和清单，替换远程图片占位并清理派生资源 | R:code:.gitmodules,code:entry/hvigorfile.ts | A:packageLocalDocs、compileDocument、slugify | S:不联网或改子模块；缺源码或本地图即失败；围栏及行内代码保留；仅清理自有local-docs目录，拒绝越界与符号链接
 package-local-docs.test.cjs[TV6T]: F:回归文档锚点、示例保护、远程占位、本地图片去重、缺失越界、增量稳定及资源清理 | R:code:scripts/package-local-docs.cjs | A:node --test | S:临时复制真实文档检查打包，不验证原生Markdown布局或设备运行表现
-encryption-config.test.cjs[TS7M]: F:回归AES字节校验及密钥引用提交恢复迁移重启并发和资产清理失败 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/EncryptionKeyStoreService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务，Buffer编码补Previewer空实现；存储Asset为替身，虚构Key，不代表真机故障锁定验证
+encryption-config.test.cjs[TS7L]: F:回归AES校验及密钥迁移提交补偿，验证明确缺失恢复的快照重核和重启边界 | R:code:entry/src/main/ets/services/EncryptionConfigService.ets,code:entry/src/main/ets/services/EncryptionKeyStoreService.ets | A:node --test、TYPESCRIPT_PATH | S:真实服务转译，存储资产为替身且Key虚构；覆盖原引用重现和其它原字段保留，不证明设备故障或备份恢复
 device-token-bindings.test.cjs[TI7M]: F:回归Token重绑成功回执、部分失败重启补试、并发轮次及目标变更保护 | R:code:entry/src/main/ets/services/DeviceRegisterService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实服务，模拟注册HTTP与Preferences内存磁盘；全部凭据虚构，使用已有TypeScript，不验证Push Kit真实投递
 server-device-key.test.cjs[TI7M]: F:回归设备Key保存恢复及注册交付、删除排队和迟到HTTP响应隔离 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/services/DeviceRegisterService.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器注册服务，模拟整份Preferences flush和HTTP；Key先提交再后发删除，已删目标拒绝迟到更新；非真机投递
 client-token-migration.test.cjs[TI7M]: F:回归旧全局Client Token迁移的写盘确认、失败保源、重启重试及独立配置优先规则 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器并模拟Preferences整份flush和清理前中断，全部Token虚构；内置缺省映射视为空，非真机存储故障验证
@@ -286,6 +286,7 @@ server-switch-dialog.test.cjs[TU6M]: F:回归切换弹窗ID和范围两阶段等
 server-view-mode.test.cjs[TC7S]: F:回归范围保存独立分区、写盘确认失败恢复重启及与配置共用队列 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器，Preferences缓存磁盘及注册为替身；同值先过恢复门禁，不验证真机故障
 notify-history-scope.test.cjs[TU7L]: F:回归历史选择删除门禁、确认快照与收尾隔离，以及真实核验保护和长按分组同步换版丢弃 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:内存SQLite及真实页面方法，可控确认/暂停/身份查询/远端替身；不读应用库、不联网、不加载原生弹窗，不证明真机
 app-update.test.cjs[TU6S]: F:回归市场复查失败未知重试、代次取消、旧在途检测及同代并发和六小时节流 | R:code:entry/src/main/ets/services/AppUpdateService.ets | A:node --test、TYPESCRIPT_PATH | S:独立VM执行完整服务，AppGallery Kit、AppStorage及时钟均替身；不联网、不开市场，不证明设备SDK或真实前后台调度
+encryption-recovery-dialog.test.cjs[TU7M]: F:回归缺失Key弹窗确认防重入离场保护，以及服务页固定目标和成功重试链路 | R:code:entry/src/main/ets/components/DecryptionSettingsDialog.ets,code:entry/src/main/ets/components/server/ServerList.ets | A:node --test、TYPESCRIPT_PATH | S:提取真实控制方法，ArkUI确认框存储为替身；凭据虚构，不证明设备禁用视觉材质或实际存储故障
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
-string.json[FL6L]: F:提供应用页面操作错误、捐赠协议、语言及已选计数未知状态的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源、ntf_selected_progress_unknown | S:未知计数仅传总数；占位与默认资源及调用参数对应；en-US映射本目录
+string.json[FL6L]: F:提供英文页面状态错误协议及缺失解密Key重新输入和清除确认文案 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源 | S:未知计数仅传总数；占位和调用参数对应；en-US映射本目录

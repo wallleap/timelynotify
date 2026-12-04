@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-04T02:46:34Z",
+  "updated_at": "2026-12-04T11:52:00Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "67dd1ad22a731d0a08f3d8f9e350e00d5de5c514344c781f0102e8517d6ccc93",
-      "size": 30893,
-      "normalized_sha256": "67dd1ad22a731d0a08f3d8f9e350e00d5de5c514344c781f0102e8517d6ccc93"
+      "sha256": "3b30b9390bb3d072cfca8e72ec36bcee89455a752ca8d14a8270054560fdd320",
+      "size": 33520,
+      "normalized_sha256": "3b30b9390bb3d072cfca8e72ec36bcee89455a752ca8d14a8270054560fdd320"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "0c61b90866bba763a439503a20e62710e8195042f31f361eb35cb1c398b71619",
-      "size": 71948,
-      "normalized_sha256": "0c61b90866bba763a439503a20e62710e8195042f31f361eb35cb1c398b71619"
+      "sha256": "723f797dd21896a78cc98b15eb1efc05d01a8aa9d8cf8df3d47788ac6823dd17",
+      "size": 72241,
+      "normalized_sha256": "723f797dd21896a78cc98b15eb1efc05d01a8aa9d8cf8df3d47788ac6823dd17"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -446,9 +446,9 @@
     },
     "entry/src/main/ets/components/DecryptionSettingsDialog.ets": {
       "role": "index",
-      "sha256": "adbe44338e19b56574797002016f04cc4f537bcfe14923502b5e1b10c4b694d8",
-      "size": 14797,
-      "normalized_sha256": "adbe44338e19b56574797002016f04cc4f537bcfe14923502b5e1b10c4b694d8"
+      "sha256": "75ece2c0cafe6fe8fa942c7936d0532dc9a0af0b98e7c9f8de12bbcbe8ccb2e5",
+      "size": 17433,
+      "normalized_sha256": "75ece2c0cafe6fe8fa942c7936d0532dc9a0af0b98e7c9f8de12bbcbe8ccb2e5"
     },
     "entry/src/main/ets/components/ListStatusFooter.ets": {
       "role": "index",
@@ -620,9 +620,9 @@
     },
     "entry/src/main/ets/components/server/ServerList.ets": {
       "role": "index",
-      "sha256": "61d5b6cd353251d04ddc7b6cc0face2553bdec0a5a6c924789c7687cc8bc12a6",
-      "size": 30601,
-      "normalized_sha256": "61d5b6cd353251d04ddc7b6cc0face2553bdec0a5a6c924789c7687cc8bc12a6"
+      "sha256": "ea9be4091891236d55c494f9b9169530473d238917b653a0479b0ed7da1c331e",
+      "size": 31668,
+      "normalized_sha256": "ea9be4091891236d55c494f9b9169530473d238917b653a0479b0ed7da1c331e"
     },
     "entry/src/main/ets/components/settings/AntiPeepSettingsCard.ets": {
       "role": "index",
@@ -782,9 +782,9 @@
     },
     "entry/src/main/ets/services/EncryptionConfigService.ets": {
       "role": "index",
-      "sha256": "00e19834531f3cf9790c31131a2fbe43cb01de7307b2ed1b2ae1b91d118019e9",
-      "size": 15698,
-      "normalized_sha256": "00e19834531f3cf9790c31131a2fbe43cb01de7307b2ed1b2ae1b91d118019e9"
+      "sha256": "168c0d52dbd911ea4a4e55fc39c1f6db9f695df86a6dbcc6d31781e7af87fb7c",
+      "size": 24468,
+      "normalized_sha256": "168c0d52dbd911ea4a4e55fc39c1f6db9f695df86a6dbcc6d31781e7af87fb7c"
     },
     "entry/src/main/ets/services/EncryptionKeyStoreService.ets": {
       "role": "index",
@@ -950,9 +950,9 @@
     },
     "entry/src/main/resources/base/element/string.json": {
       "role": "index",
-      "sha256": "1e6081b03324758b86d6e24de8aef1cf0c6a7354ed5ffad1933bf8ddc64dd03f",
-      "size": 50696,
-      "normalized_sha256": "1e6081b03324758b86d6e24de8aef1cf0c6a7354ed5ffad1933bf8ddc64dd03f"
+      "sha256": "1802432bd904e17b215e4ca2007c4647d1af5c6ebf58b188912ef3f2218edeac",
+      "size": 51594,
+      "normalized_sha256": "1802432bd904e17b215e4ca2007c4647d1af5c6ebf58b188912ef3f2218edeac"
     },
     "entry/src/main/resources/base/media/app_icon.png": {
       "role": "index",
@@ -1264,9 +1264,9 @@
     },
     "entry/src/main/resources/en_US/element/string.json": {
       "role": "index",
-      "sha256": "4c6a7281d1ff1f3bd7fbf244e42262d9f1a6817ed05b3297d0b7f3f53fcfabf7",
-      "size": 52199,
-      "normalized_sha256": "4c6a7281d1ff1f3bd7fbf244e42262d9f1a6817ed05b3297d0b7f3f53fcfabf7"
+      "sha256": "0c619248efd079241ba613f16a26a5a923f1b6d5683f0994ba4a969fe7aec9f8",
+      "size": 53204,
+      "normalized_sha256": "0c619248efd079241ba613f16a26a5a923f1b6d5683f0994ba4a969fe7aec9f8"
     },
     "entry/src/main/resources/phone-ldpi/media/app_icon.png": {
       "role": "index",
@@ -1789,9 +1789,15 @@
     },
     "scripts/encryption-config.test.cjs": {
       "role": "index",
-      "sha256": "2ab9f891e27950a78b5d17d0c5556e01ce4e8d9239df09af3fd579e170e1aec4",
-      "size": 14196,
-      "normalized_sha256": "2ab9f891e27950a78b5d17d0c5556e01ce4e8d9239df09af3fd579e170e1aec4"
+      "sha256": "7e3bcf3cd2780d85bbc4077ba208623294fe672736ab6d28f13f918b5d6a84b0",
+      "size": 22948,
+      "normalized_sha256": "7e3bcf3cd2780d85bbc4077ba208623294fe672736ab6d28f13f918b5d6a84b0"
+    },
+    "scripts/encryption-recovery-dialog.test.cjs": {
+      "role": "index",
+      "sha256": "3f56b8784516b4205db07793248df1272bc0bcd3b0f428c3f0db4323a837c0a5",
+      "size": 10171,
+      "normalized_sha256": "3f56b8784516b4205db07793248df1272bc0bcd3b0f428c3f0db4323a837c0a5"
     },
     "scripts/hypium-ci.test.cjs": {
       "role": "index",

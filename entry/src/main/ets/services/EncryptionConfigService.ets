@@ -43,6 +43,26 @@ class LoadedEncryptionConfigs {
   canWrite: boolean = false;
 }
 
+/** 编辑状态不进入持久化或消息解密模型，只有明确缺失才允许受控恢复。 */
+export enum EncryptionKeyState {
+  READY = 0,
+  MISSING = 1,
+  BLOCKED = 2,
+}
+
+export class EncryptionConfigEditState {
+  config: EncryptionConfig = new EncryptionConfig();
+  keyState: EncryptionKeyState = EncryptionKeyState.BLOCKED;
+  // 仅明确缺失时携带目标元数据快照，不包含 Key，不进入日志或持久化。
+  recoverySnapshot: string = '';
+}
+
+/** 恢复路径保留完整原始元数据，只替换目标项，避免重写其它服务器字段。 */
+class RecoveryMetadata {
+  json: string = '{}';
+  values: Record<string, Object> = {};
+}
+
 // 加密配置单独持久化，避免密钥混入服务器列表、复制地址或其它导出路径。
 export class EncryptionConfigService {
   // 读取也可能迁移旧 Key，因此所有配置操作共用队列，防止读改写覆盖其它服务器配置。
@@ -118,6 +138,133 @@ export class EncryptionConfigService {
       const configs: Record<string, EncryptionConfig> = (await EncryptionConfigService.load(context)).configs;
       return configs[serverId] || new EncryptionConfig();
     });
+  }
+
+  /** 常规编辑沿用原迁移门禁；受控恢复只认非空引用且资产明确不存在。 */
+  static async getForEditing(context: common.Context | null, serverId: string): Promise<EncryptionConfigEditState> {
+    return EncryptionConfigService.serialize(async (): Promise<EncryptionConfigEditState> => {
+      const state: EncryptionConfigEditState = new EncryptionConfigEditState();
+      const loaded: LoadedEncryptionConfigs = await EncryptionConfigService.load(context);
+      state.config = loaded.configs[serverId] || new EncryptionConfig();
+      const metadata: RecoveryMetadata | null = await EncryptionConfigService.readRecoveryMetadata(context);
+      if (!metadata) return state;
+      if (loaded.canWrite) {
+        state.keyState = EncryptionKeyState.READY;
+        return state;
+      }
+      const target: Object | undefined = metadata.values[serverId];
+      if (!target) return state;
+      const raw: Record<string, Object> = target as Record<string, Object>;
+      const ref: Object | undefined = raw['keyRef'];
+      if (typeof ref !== 'string' || ref.length === 0) return state;
+      const key: string | null = await EncryptionKeyStoreService.get(serverId, ref);
+      if (key !== '') return state;
+      state.config = EncryptionConfig.fromRaw(raw);
+      state.keyState = EncryptionKeyState.MISSING;
+      state.recoverySnapshot = JSON.stringify(raw);
+      return state;
+    });
+  }
+
+  /** 只有明确确认的缺失目标可创建新引用；普通 save 的禁止覆盖行为不变。 */
+  static async restoreMissingKey(context: common.Context | null, serverId: string,
+    expectedSnapshot: string, config: EncryptionConfig): Promise<boolean> {
+    const snapshot: EncryptionConfig = EncryptionConfigService.copyConfig(config);
+    return EncryptionConfigService.serialize(() =>
+      EncryptionConfigService.recoverMissingKeyInternal(context, serverId, expectedSnapshot, snapshot));
+  }
+
+  /** 明确清除只移除目标元数据，不清理可能在其它时刻恢复的旧资产。 */
+  static async clearMissingKey(context: common.Context | null, serverId: string,
+    expectedSnapshot: string): Promise<boolean> {
+    return EncryptionConfigService.serialize(() =>
+      EncryptionConfigService.recoverMissingKeyInternal(context, serverId, expectedSnapshot, null));
+  }
+
+  /** 读取完整有效元数据，不迁移其它旧 Key；未完成补偿必须先确认恢复成功。 */
+  private static async readRecoveryMetadata(context: common.Context | null): Promise<RecoveryMetadata | null> {
+    try {
+      if (EncryptionConfigService.recoveryJson !== null) {
+        if (!(await EncryptionConfigService.writeMetadataJson(context, EncryptionConfigService.recoveryJson))) return null;
+        EncryptionConfigService.recoveryJson = null;
+      }
+      const json: string = await PreferencesUtil.getString(context, KEY_SERVER_ENCRYPTION_CONFIGS, '{}');
+      const raw = JSON.parse(json) as Record<string, Object>;
+      if (!raw || typeof raw !== 'object' || raw instanceof Array) return null;
+      for (const id of Object.keys(raw)) {
+        const item: Object = raw[id];
+        if (!item || typeof item !== 'object' || item instanceof Array) return null;
+        const fields: Record<string, Object> = item as Record<string, Object>;
+        if (fields['keyRef'] !== undefined && typeof fields['keyRef'] !== 'string') return null;
+        if (fields['key'] !== undefined && (typeof fields['key'] !== 'string' || String(fields['key']).length > 0)) return null;
+        for (const field of ['algorithm', 'mode', 'padding', 'deviceKey']) {
+          if (fields[field] !== undefined && typeof fields[field] !== 'string') return null;
+        }
+        if (fields['enabled'] !== undefined && typeof fields['enabled'] !== 'boolean') return null;
+      }
+      const metadata: RecoveryMetadata = new RecoveryMetadata();
+      metadata.json = json;
+      metadata.values = raw;
+      return metadata;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  /** 原快照与非空引用均匹配时才查询资产；null 或重新出现的 Key 都不能视为丢失。 */
+  private static async isMissingRecoveryTarget(metadata: RecoveryMetadata, serverId: string,
+    expectedSnapshot: string): Promise<boolean> {
+    if (expectedSnapshot.length === 0) return false;
+    const target: Object | undefined = metadata.values[serverId];
+    if (!target || JSON.stringify(target) !== expectedSnapshot) return false;
+    const ref: Object | undefined = (target as Record<string, Object>)['keyRef'];
+    return typeof ref === 'string' && ref.length > 0 && await EncryptionKeyStoreService.get(serverId, ref) === '';
+  }
+
+  private static async recoverMissingKeyInternal(context: common.Context | null, serverId: string,
+    expectedSnapshot: string, config: EncryptionConfig | null): Promise<boolean> {
+    // 关闭解密也不能用空 Key 绕过恢复校验；校验不依赖错误文案是否能读取。
+    if (config && ((config.algorithm !== 'AES128' && config.algorithm !== 'AES192' && config.algorithm !== 'AES256') ||
+      (config.mode !== 'CBC' && config.mode !== 'ECB' && config.mode !== 'GCM') ||
+      config.padding !== (config.mode === 'GCM' ? 'NoPadding' : 'PKCS7') ||
+      EncryptionConfigService.utf8Length(config.key) !== EncryptionConfigService.expectedKeyBytes(config.algorithm))) return false;
+    let created: string | null = null;
+    try {
+      const before: RecoveryMetadata | null = await EncryptionConfigService.readRecoveryMetadata(context);
+      if (!before || !await EncryptionConfigService.isMissingRecoveryTarget(before, serverId, expectedSnapshot)) return false;
+      if (config) {
+        created = await EncryptionKeyStoreService.create(serverId, config.key);
+        if (created === null) return false;
+      }
+      // 创建资产期间其它元数据可能变化；重新读取，只补丁目标项，回滚基于最新完整快照。
+      const latest: RecoveryMetadata | null = await EncryptionConfigService.readRecoveryMetadata(context);
+      if (!latest || !await EncryptionConfigService.isMissingRecoveryTarget(latest, serverId, expectedSnapshot)) return false;
+      if (config && created !== null) {
+        const replacement: StoredEncryptionConfig = new StoredEncryptionConfig();
+        replacement.enabled = config.enabled;
+        replacement.algorithm = config.algorithm;
+        replacement.mode = config.mode;
+        replacement.padding = config.padding;
+        replacement.deviceKey = config.deviceKey;
+        replacement.keyRef = created;
+        latest.values[serverId] = replacement;
+      } else {
+        const remaining: Record<string, Object> = {};
+        for (const id of Object.keys(latest.values)) {
+          if (id !== serverId) remaining[id] = latest.values[id];
+        }
+        latest.values = remaining;
+      }
+      const saved: boolean = await EncryptionConfigService.persistMetadataJson(
+        context, JSON.stringify(latest.values), latest.json);
+      // 未确认回滚时保留新资产；磁盘仍可能引用它，不能为了清理产生新的缺 Key 配置。
+      if (saved || EncryptionConfigService.recoveryJson !== null) created = null;
+      return saved;
+    } catch (_err) {
+      return false;
+    } finally {
+      if (created !== null) await EncryptionKeyStoreService.remove(serverId, created);
+    }
   }
 
   static async findByDeviceKey(context: common.Context | null, deviceKey: string): Promise<EncryptionConfig | null> {
@@ -289,11 +436,30 @@ export class EncryptionConfigService {
 
   private static async persistMetadata(context: common.Context | null,
     configs: Record<string, EncryptionConfig>, keyRefs: Record<string, string>, previousJson: string): Promise<boolean> {
-    const json: string = EncryptionConfigService.metadataJson(configs, keyRefs);
-    if (await PreferencesUtil.putString(context, KEY_SERVER_ENCRYPTION_CONFIGS, json)) return true;
-    // put 已改变内存而 flush 失败时，不能让后续读取误用未确认的新引用。
+    if (await PreferencesUtil.putString(context, KEY_SERVER_ENCRYPTION_CONFIGS,
+      EncryptionConfigService.metadataJson(configs, keyRefs))) return true;
     EncryptionConfigService.recoveryJson = previousJson;
     if (await PreferencesUtil.putString(context, KEY_SERVER_ENCRYPTION_CONFIGS, previousJson)) {
+      EncryptionConfigService.recoveryJson = null;
+    }
+    return false;
+  }
+
+  /** 受控恢复写入发生意外拒绝时也必须执行补偿。 */
+  private static async writeMetadataJson(context: common.Context | null, json: string): Promise<boolean> {
+    try {
+      return await PreferencesUtil.putString(context, KEY_SERVER_ENCRYPTION_CONFIGS, json);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  private static async persistMetadataJson(context: common.Context | null,
+    json: string, previousJson: string): Promise<boolean> {
+    if (await EncryptionConfigService.writeMetadataJson(context, json)) return true;
+    // put 已改变内存而 flush 失败时，不能让后续读取误用未确认的新引用。
+    EncryptionConfigService.recoveryJson = previousJson;
+    if (await EncryptionConfigService.writeMetadataJson(context, previousJson)) {
       EncryptionConfigService.recoveryJson = null;
     }
     return false;

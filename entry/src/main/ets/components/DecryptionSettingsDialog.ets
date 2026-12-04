@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { hdsMaterial, HdsNavigation, HdsNavigationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
 import { EncryptionConfig } from '../model/EncryptionConfig';
-import { EncryptionConfigService } from '../services/EncryptionConfigService';
+import { EncryptionConfigService, EncryptionConfigEditState, EncryptionKeyState } from '../services/EncryptionConfigService';
 import { DOMAIN } from '../common/Constant';
 import { getDialogBackgroundOptions, shouldUseSystemMaterialPath, withImmersiveMenuMaterial } from '../utils/ImmersiveUtil';
 import { DangerConfirmDialog } from './DangerConfirmDialog';
@@ -23,7 +23,12 @@ export struct DecryptionSettingsDialog {
     offset: { dx: 0, dy: 0 },
   });
   serverLabel: string = '';
+  // 保留通知页既有加载接口；服务页通过独立入口提供恢复状态。
   loadConfig: () => Promise<EncryptionConfig> = async () => new EncryptionConfig();
+  loadEditState: (() => Promise<EncryptionConfigEditState>) | undefined = undefined;
+  // 缺失恢复与普通保存分开，快照只用于服务层再次核验目标。
+  onRecover: (config: EncryptionConfig, snapshot: string) => Promise<boolean> = async () => false;
+  onClearMissing: (snapshot: string) => Promise<boolean> = async () => false;
   onSave: (config: EncryptionConfig) => Promise<boolean> = async (_config: EncryptionConfig) => false;
   onClear: () => Promise<boolean> = async () => false;
   @State private isEncryptionEnabled: boolean = true;
@@ -32,8 +37,10 @@ export struct DecryptionSettingsDialog {
   @State private paddingValue: string = 'PKCS7';
   @State private keyText: string = '';
   private active: boolean = false;
-  private configLoaded: boolean = false;
-  private saving: boolean = false;
+  @State private configLoaded: boolean = false;
+  @State private saving: boolean = false;
+  @State private keyState: EncryptionKeyState = EncryptionKeyState.BLOCKED;
+  private recoverySnapshot: string = '';
   private originalAlgorithm: string = 'AES128';
   private originalMode: string = 'CBC';
   private originalKey: string = '';
@@ -45,7 +52,13 @@ export struct DecryptionSettingsDialog {
 
   private async loadConfigDisplay(): Promise<void> {
     try {
-      const config: EncryptionConfig = await this.loadConfig();
+      const state: EncryptionConfigEditState = this.loadEditState
+        ? await this.loadEditState() : new EncryptionConfigEditState();
+      if (!this.loadEditState) {
+        state.config = await this.loadConfig();
+        state.keyState = EncryptionKeyState.READY;
+      }
+      const config: EncryptionConfig = state.config;
       if (this.active) {
         this.isEncryptionEnabled = config.enabled;
         this.algorithm = config.algorithm;
@@ -55,6 +68,8 @@ export struct DecryptionSettingsDialog {
         this.originalAlgorithm = config.algorithm;
         this.originalMode = config.mode;
         this.originalKey = config.key;
+        this.keyState = state.keyState;
+        this.recoverySnapshot = state.recoverySnapshot;
         this.configLoaded = true;
       }
     } catch (_err) {
@@ -86,6 +101,13 @@ export struct DecryptionSettingsDialog {
 
       Scroll(this.formScroller) {
         Column({ space: 12 }) {
+          if (this.configLoaded && this.keyState !== EncryptionKeyState.READY) {
+            Text(this.keyState === EncryptionKeyState.MISSING ? $r('app.string.decrypt_missing_key_note') :
+              $r('app.string.decrypt_edit_blocked'))
+              .fontSize(12)
+              .fontColor($r('app.color.color_text_secondary'))
+              .width('100%');
+          }
           Row() {
             Column({ space: 2 }) {
               Text($r('app.string.decrypt_e2e_title'))
@@ -197,7 +219,8 @@ export struct DecryptionSettingsDialog {
             .onClick(() => this.clear());
         }
         .width('100%')
-        .padding({ left: 18, right: 18, top: 8, bottom: 8 });
+        .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+        .enabled(this.configLoaded && this.keyState !== EncryptionKeyState.BLOCKED && !this.saving);
       }
       .width('100%')
       .layoutWeight(1)
@@ -220,6 +243,7 @@ export struct DecryptionSettingsDialog {
           .fontSize(14)
           .backgroundColor($r('app.color.color_brand'))
           .borderRadius(8)
+          .enabled(this.configLoaded && this.keyState !== EncryptionKeyState.BLOCKED && !this.saving)
           .onClick(() => this.save());
       }
       .width('100%')
@@ -336,30 +360,36 @@ export struct DecryptionSettingsDialog {
   }
 
   private async save(): Promise<void> {
-    if (this.saving) {
-      return;
-    }
-    if (!this.configLoaded) {
-      showToast(this.getUIContext(), $r('app.string.decrypt_toast_not_loaded'));
+    if (this.saving || !this.active) return;
+    if (!this.configLoaded || this.keyState === EncryptionKeyState.BLOCKED) {
+      showToast(this.getUIContext(), $r('app.string.decrypt_edit_blocked'));
       return;
     }
     const config: EncryptionConfig = this.buildConfig();
-    const error: string = EncryptionConfigService.validate(config);
+    const missing: boolean = this.keyState === EncryptionKeyState.MISSING;
+    // 恢复即使关闭解密也要求完整 Key；提交仍保留用户选择的 enabled。
+    const validation: EncryptionConfig = this.buildConfig();
+    if (missing) validation.enabled = true;
+    const error: string = EncryptionConfigService.validate(validation);
     if (error.length > 0) {
       showToast(this.getUIContext(), error);
       return;
     }
-    if (this.hasExistingConfigChanged() && !await this.confirmConfigChange()) {
-      return;
-    }
+    // 确认期间就占用门禁，避免连续点击产生多个确认和提交。
     this.saving = true;
     try {
-      if (await this.onSave(config)) {
-        this.controller.close();
+      if (missing) {
+        if (!await this.confirmDanger($r('app.string.decrypt_recover_title'),
+          $r('app.string.decrypt_recover_message'), $r('app.string.decrypt_recover_confirm'))) return;
+      } else if (this.hasExistingConfigChanged() && !await this.confirmConfigChange()) {
+        return;
       }
+      if (!this.active) return;
+      const saved: boolean = missing ? await this.onRecover(config, this.recoverySnapshot) : await this.onSave(config);
+      if (saved && this.active) this.controller.close();
     } catch (_err) {
       hilog.warn(DOMAIN, TAG, '保存解密配置失败');
-      showToast(this.getUIContext(), $r('app.string.decrypt_toast_save_failed'));
+      if (this.active) showToast(this.getUIContext(), $r('app.string.decrypt_toast_save_failed'));
     } finally {
       this.saving = false;
     }
@@ -409,26 +439,23 @@ export struct DecryptionSettingsDialog {
   }
 
   private async clear(): Promise<void> {
-    if (this.saving) {
+    if (this.saving || !this.active) return;
+    if (!this.configLoaded || this.keyState === EncryptionKeyState.BLOCKED) {
+      showToast(this.getUIContext(), $r('app.string.decrypt_edit_blocked'));
       return;
     }
-    if (!this.configLoaded) {
-      showToast(this.getUIContext(), $r('app.string.decrypt_toast_not_loaded'));
-      return;
-    }
+    const missing: boolean = this.keyState === EncryptionKeyState.MISSING;
+    this.saving = true;
     try {
       if (!await this.confirmDanger($r('app.string.decrypt_confirm_clear_title'),
-        $r('app.string.decrypt_confirm_clear_message'),
-        $r('app.string.decrypt_confirm_clear'))) {
-        return;
-      }
-      this.saving = true;
-      if (await this.onClear()) {
-        this.controller.close();
-      }
+        missing ? $r('app.string.decrypt_missing_clear_message') : $r('app.string.decrypt_confirm_clear_message'),
+        $r('app.string.decrypt_confirm_clear'))) return;
+      if (!this.active) return;
+      const cleared: boolean = missing ? await this.onClearMissing(this.recoverySnapshot) : await this.onClear();
+      if (cleared && this.active) this.controller.close();
     } catch (_err) {
       hilog.warn(DOMAIN, TAG, '清除解密配置失败');
-      showToast(this.getUIContext(), $r('app.string.decrypt_toast_clear_failed'));
+      if (this.active) showToast(this.getUIContext(), $r('app.string.decrypt_toast_clear_failed'));
     } finally {
       this.saving = false;
     }

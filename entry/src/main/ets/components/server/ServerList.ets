@@ -7,7 +7,7 @@ import { KEY_ANTI_PEEP_BLUR } from '../../services/AntiPeepService';
 import { ServerKeyDialog, ServerRenameDialog } from '../ServerActionDialogs';
 import { ClientTokenDialog, DEPLOY_DOCS_URL } from '../ClientTokenDialog';
 import { EncryptionConfig } from '../../model/EncryptionConfig';
-import { EncryptionConfigService } from '../../services/EncryptionConfigService';
+import { EncryptionConfigService, EncryptionConfigEditState } from '../../services/EncryptionConfigService';
 import { NotifyMessageService, toShortSyncError } from '../../services/NotifyMessageService';
 import { NotifySyncService } from '../../services/NotifySyncService';
 import { ExternalLinkService } from '../../services/ExternalLinkService';
@@ -585,9 +585,13 @@ export struct ServerList {
       this.encryptionController = new CustomDialogController({
         builder: DecryptionSettingsDialog({
           serverLabel: this.targetName,
-          loadConfig: (): Promise<EncryptionConfig> => EncryptionConfigService.get(null, server.id),
-          onSave: (config: EncryptionConfig): Promise<boolean> => this.saveEncryption(config),
-          onClear: (): Promise<boolean> => this.clearEncryption(),
+          // 回调固定打开时的 ID，不再根据可变的详情目标保存到另一台服务器。
+          loadEditState: (): Promise<EncryptionConfigEditState> => EncryptionConfigService.getForEditing(null, server.id),
+          onSave: (config: EncryptionConfig): Promise<boolean> => this.saveEncryption(config, server.id),
+          onClear: (): Promise<boolean> => this.clearEncryption(server.id),
+          onRecover: (config: EncryptionConfig, snapshot: string): Promise<boolean> =>
+            this.saveEncryption(config, server.id, snapshot),
+          onClearMissing: (snapshot: string): Promise<boolean> => this.clearEncryption(server.id, snapshot),
         }),
         alignment: DialogAlignment.Center,
         autoCancel: true,
@@ -604,19 +608,23 @@ export struct ServerList {
     }
   }
 
-  private async saveEncryption(config: EncryptionConfig): Promise<boolean> {
-    const server: ServerEntry | null = this.findTarget();
+  private async saveEncryption(config: EncryptionConfig, serverId: string,
+    recoverySnapshot: string = ''): Promise<boolean> {
+    const server: ServerEntry | undefined = ServerManager.getInstance().getList()
+      .find((item: ServerEntry) => item.id === serverId);
     if (!server) {
       showToast(this.getUIContext(), $r('app.string.srvlist_toast_server_missing'));
       return false;
     }
     config.deviceKey = server.deviceKey;
     try {
-      const ok: boolean = await EncryptionConfigService.save(null, server.id, config);
+      const ok: boolean = recoverySnapshot.length > 0
+        ? await EncryptionConfigService.restoreMissingKey(null, server.id, recoverySnapshot, config)
+        : await EncryptionConfigService.save(null, server.id, config);
       if (ok) {
-        this.currentEncryptionConfig = config;
+        if (this.targetId === server.id) this.currentEncryptionConfig = config;
         try {
-          await this.refreshEncryptedMessages(server.deviceKey);
+          await this.refreshEncryptedMessages(server);
         } catch (_err) {
           hilog.warn(DOMAIN, TAG, '刷新已解密消息失败');
         }
@@ -636,18 +644,21 @@ export struct ServerList {
     }
   }
 
-  private async clearEncryption(): Promise<boolean> {
-    const server: ServerEntry | null = this.findTarget();
+  private async clearEncryption(serverId: string, recoverySnapshot: string = ''): Promise<boolean> {
+    const server: ServerEntry | undefined = ServerManager.getInstance().getList()
+      .find((item: ServerEntry) => item.id === serverId);
     if (!server) {
       showToast(this.getUIContext(), $r('app.string.srvlist_toast_server_missing'));
       return false;
     }
     try {
-      const ok: boolean = await EncryptionConfigService.remove(null, server.id);
+      const ok: boolean = recoverySnapshot.length > 0
+        ? await EncryptionConfigService.clearMissingKey(null, server.id, recoverySnapshot)
+        : await EncryptionConfigService.remove(null, server.id);
       if (ok) {
-        this.currentEncryptionConfig = new EncryptionConfig();
+        if (this.targetId === server.id) this.currentEncryptionConfig = new EncryptionConfig();
         try {
-          await this.refreshEncryptedMessages(server.deviceKey);
+          await this.refreshEncryptedMessages(server);
         } catch (_err) {
           hilog.warn(DOMAIN, TAG, '清除后刷新已解密消息失败');
         }
@@ -667,9 +678,9 @@ export struct ServerList {
     }
   }
 
-  private async refreshEncryptedMessages(deviceKey: string): Promise<void> {
-    const server: ServerEntry | null = this.findTarget();
-    if (server && deviceKey.length > 0) {
+  // 重解密同样使用受理时的目标，避免保存等待期间切换详情后处理另一台服务器。
+  private async refreshEncryptedMessages(server: ServerEntry): Promise<void> {
+    if (server.deviceKey.length > 0) {
       await NotifyMessageService.getInstance().redecryptCachedMessages(server);
     }
     const current: number = AppStorage.get<number>(KEY_NOTIFY_REFRESH_SIGNAL) ?? 0;

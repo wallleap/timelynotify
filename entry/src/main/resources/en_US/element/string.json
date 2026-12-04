@@ -201,6 +201,30 @@
       "value": "Clear Decryption Settings"
     },
     {
+      "name": "decrypt_missing_key_note",
+      "value": "The decryption Key was not found on this device. Re-enter it. A different Key cannot decrypt existing ciphertext."
+    },
+    {
+      "name": "decrypt_edit_blocked",
+      "value": "Configuration cannot be edited right now. Try again later or reopen this dialog."
+    },
+    {
+      "name": "decrypt_recover_title",
+      "value": "Restore decryption Key"
+    },
+    {
+      "name": "decrypt_recover_message",
+      "value": "Use the original Key when possible. This Key will be used after saving; a different Key cannot decrypt existing ciphertext. This does not recover a lost Key or delete notification history."
+    },
+    {
+      "name": "decrypt_recover_confirm",
+      "value": "Confirm save"
+    },
+    {
+      "name": "decrypt_missing_clear_message",
+      "value": "Only this server’s decryption configuration will be cleared. Notification history is kept. The original Key will be needed to decrypt existing ciphertext."
+    },
+    {
       "name": "decrypt_confirm_change",
       "value": "Confirm Change"
     },

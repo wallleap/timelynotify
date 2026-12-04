@@ -201,6 +201,30 @@
       "value": "清除解密配置"
     },
     {
+      "name": "decrypt_missing_key_note",
+      "value": "此设备未找到解密 Key，请重新输入。使用不同 Key 将无法解密原有密文。"
+    },
+    {
+      "name": "decrypt_edit_blocked",
+      "value": "配置暂不可编辑，请稍后重试或重新打开。"
+    },
+    {
+      "name": "decrypt_recover_title",
+      "value": "重新保存解密 Key"
+    },
+    {
+      "name": "decrypt_recover_message",
+      "value": "请优先输入原 Key。保存后将使用此 Key；不同 Key 无法解密原有密文。此操作不会找回丢失的 Key，也不会删除历史通知。"
+    },
+    {
+      "name": "decrypt_recover_confirm",
+      "value": "确认保存"
+    },
+    {
+      "name": "decrypt_missing_clear_message",
+      "value": "仅清除此服务器的解密配置，不删除历史通知。之后需重新配置原 Key 才能解密原有密文。"
+    },
+    {
       "name": "decrypt_confirm_change",
       "value": "确认更换"
     },

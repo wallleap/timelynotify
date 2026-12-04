@@ -312,3 +312,180 @@ test('实际 KeyStore 使用独立别名且拒绝覆盖，保留禁止同步和�
   await store.remove('A', ref);
   assert.equal(await store.get('A'), oldKey);
 });
+
+/** 模拟恢复了版本化元数据但目标资产明确缺失；固定别名仍有值也不能替代该引用。 */
+function missingFixture(extra = {}) {
+  return fixture({ A: { enabled: true, algorithm: 'AES128', mode: 'CBC', padding: 'PKCS7',
+    deviceKey: 'device-a', keyRef: 'lost-version' }, ...extra });
+}
+
+test('编辑状态区分正常、明确缺失、暂不可读及损坏元数据', async () => {
+  const normal = fixture();
+  assert.equal((await normal.service.getForEditing(null, 'A')).keyState, 0);
+  const f = missingFixture();
+  const edit = await f.service.getForEditing(null, 'A');
+  assert.equal(edit.keyState, 1);
+  assert.equal(edit.config.key, '');
+  assert.equal(edit.recoverySnapshot, JSON.stringify(JSON.parse(f.state.disk).A));
+  assert.equal(edit.recoverySnapshot.includes(oldKey), false);
+  f.state.failRead = true;
+  assert.equal((await f.service.getForEditing(null, 'A')).keyState, 2);
+  for (const bad of ['{invalid', '[]', '{"A":{"keyRef":2}}', '{"A":{"enabled":"yes"}}']) {
+    f.state.failRead = false;
+    f.state.memory = bad;
+    assert.equal((await f.service.getForEditing(null, 'A')).keyState, 2);
+  }
+});
+
+test('手动恢复创建独立资产并可重启读取，保留其它服务器原始字段', async () => {
+  const other = { keyRef: 'other', future: { option: 7 }, enabled: false };
+  const f = missingFixture({ B: other });
+  f.state.keys.set('B:other', oldKey);
+  const edit = await f.service.getForEditing(null, 'A');
+  assert.equal(await f.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, f.next), true);
+  assert.deepEqual(JSON.parse(f.state.disk).B, other);
+  assert.equal(JSON.parse(f.state.disk).A.key, undefined);
+  assert.notEqual(JSON.parse(f.state.disk).A.keyRef, 'lost-version');
+  assert.deepEqual(f.state.removes, []);
+  assert.equal((await f.restart().get(null, 'A')).key, newKey);
+  assert.equal((await f.service.getForEditing(null, 'A')).keyState, 0);
+});
+
+test('清除缺失配置仅删除目标元数据，不删除资产或其它服务器', async () => {
+  const f = missingFixture({ B: { keyRef: 'also-missing', extra: 9 } });
+  const edit = await f.service.getForEditing(null, 'A');
+  assert.equal(await f.service.clearMissingKey(null, 'A', edit.recoverySnapshot), true);
+  assert.deepEqual(JSON.parse(f.state.disk), { B: { keyRef: 'also-missing', extra: 9 } });
+  assert.deepEqual(f.state.removes, []);
+  assert.deepEqual(f.state.creates, []);
+  assert.equal((await f.restart().get(null, 'A')).enabled, false);
+});
+
+for (const invalid of [{ key: '' }, { key: 'short' }, { algorithm: 'unknown' },
+  { mode: 'unknown' }, { padding: 'PKCS7' }]) {
+  test(`关闭开关也不能绕过恢复的完整校验 ${JSON.stringify(invalid)}`, async () => {
+    const f = missingFixture();
+    const edit = await f.service.getForEditing(null, 'A');
+    Object.assign(f.next, { enabled: false }, invalid);
+    assert.equal(await f.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, f.next), false);
+    assert.deepEqual(f.state.creates, []);
+    assert.deepEqual(f.state.writes, []);
+  });
+}
+
+for (const mutation of ['empty', 'snapshot', 'target', 'appeared', 'unavailable']) {
+  for (const clear of [false, true]) {
+    test(`${clear ? '清除' : '恢复'}拒绝过期或不可证实目标 ${mutation}`, async () => {
+      const f = missingFixture();
+      let snapshot = (await f.service.getForEditing(null, 'A')).recoverySnapshot;
+      if (mutation === 'empty') snapshot = '';
+      if (mutation === 'snapshot') snapshot += ' ';
+      if (mutation === 'target') {
+        const raw = JSON.parse(f.state.memory); raw.A.mode = 'ECB';
+        f.state.memory = f.state.disk = JSON.stringify(raw);
+      }
+      if (mutation === 'appeared') f.state.keys.set('A:lost-version', oldKey);
+      if (mutation === 'unavailable') f.state.failRead = true;
+      const before = f.state.disk;
+      assert.equal(clear ? await f.service.clearMissingKey(null, 'A', snapshot) :
+        await f.service.restoreMissingKey(null, 'A', snapshot, f.next), false);
+      assert.equal(f.state.disk, before);
+      assert.deepEqual(f.state.creates, []);
+      assert.deepEqual(f.state.removes, []);
+      assert.deepEqual(f.state.writes, []);
+    });
+  }
+}
+
+for (const mutation of ['target', 'appeared', 'other']) {
+  test(`创建资产期间变化后重新核验且保留最新元数据 ${mutation}`, async () => {
+    const f = missingFixture({ B: { keyRef: 'other', future: 1 } });
+    const edit = await f.service.getForEditing(null, 'A');
+    let release;
+    f.state.gate = new Promise(resolve => { release = resolve; });
+    const pending = f.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, f.next);
+    for (let i = 0; i < 100 && f.state.creates.length === 0; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(f.state.creates.length, 1);
+    const raw = JSON.parse(f.state.memory);
+    if (mutation === 'target') raw.A.deviceKey = 'changed';
+    if (mutation === 'other') raw.B.future = { latest: true };
+    if (mutation === 'appeared') f.state.keys.set('A:lost-version', oldKey);
+    f.state.memory = f.state.disk = JSON.stringify(raw);
+    release();
+    assert.equal(await pending, mutation === 'other');
+    if (mutation === 'other') {
+      assert.deepEqual(JSON.parse(f.state.disk).B, raw.B);
+      assert.equal((await f.restart().get(null, 'A')).key, newKey);
+    } else {
+      assert.deepEqual(JSON.parse(f.state.disk), raw);
+      assert.deepEqual(f.state.removes, ['A:version-1']);
+      if (mutation === 'appeared') assert.equal(f.state.keys.get('A:lost-version'), oldKey);
+    }
+  });
+}
+
+for (const failure of ['put', 'flush', 'throw']) {
+  for (const clear of [false, true]) {
+    test(`缺失配置${clear ? '清除' : '恢复'} ${failure} 失败确认补偿旧快照`, async () => {
+      const f = missingFixture();
+      const edit = await f.service.getForEditing(null, 'A');
+      const before = f.state.disk;
+      if (failure === 'throw') {
+        let once = true;
+        f.state.beforeFlush = value => {
+          if (once) { once = false; f.state.disk = value; throw new Error('injected'); }
+        };
+      } else f.state.failures = [failure];
+      assert.equal(clear ? await f.service.clearMissingKey(null, 'A', edit.recoverySnapshot) :
+        await f.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, f.next), false);
+      assert.equal(f.state.memory, before);
+      assert.equal(f.state.disk, before);
+      assert.equal((await f.restart().getForEditing(null, 'A')).keyState, 1);
+      assert.equal(f.state.keys.has('A:version-1'), false);
+      assert.equal(f.state.keys.get('A:'), oldKey);
+    });
+  }
+}
+
+for (const diskCandidate of [false, true]) {
+  test(`补偿失败保留候选资产并阻止后写，重启读实际磁盘 ${diskCandidate}`, async () => {
+    const f = missingFixture();
+    const edit = await f.service.getForEditing(null, 'A');
+    if (diskCandidate) f.state.beforeFlush = value => { f.state.disk = value; };
+    f.state.failures = ['flush', 'put'];
+    assert.equal(await f.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, f.next), false);
+    assert.equal(f.state.keys.get('A:version-1'), newKey);
+    f.state.failures = ['put'];
+    assert.equal(await f.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, f.next), false);
+    assert.equal(f.state.creates.length, 1);
+    f.state.beforeFlush = null;
+    const restarted = f.restart();
+    const read = await restarted.get(null, 'A');
+    assert.equal(read.key, diskCandidate ? newKey : '');
+    if (!diskCandidate) {
+      const current = await restarted.getForEditing(null, 'A');
+      assert.equal(await restarted.restoreMissingKey(null, 'A', current.recoverySnapshot, f.next), true);
+    }
+  });
+}
+
+test('明确恢复不迁移其它旧明文 Key，创建失败和重复提交不改变原目标', async () => {
+  const f = missingFixture({ B: { key: oldKey } });
+  const snapshot = JSON.stringify(JSON.parse(f.state.disk).A);
+  assert.equal(await f.service.restoreMissingKey(null, 'A', snapshot, f.next), false);
+  assert.equal(f.state.keys.has('B:'), false);
+  assert.deepEqual(f.state.writes, []);
+  const g = missingFixture();
+  const edit = await g.service.getForEditing(null, 'A');
+  g.state.failCreate = true;
+  assert.equal(await g.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, g.next), false);
+  assert.deepEqual(g.state.writes, []);
+  g.state.failCreate = false;
+  const first = g.service.restoreMissingKey(null, 'A', edit.recoverySnapshot, g.next);
+  const second = g.service.clearMissingKey(null, 'A', edit.recoverySnapshot);
+  assert.equal(await first, true);
+  assert.equal(await second, false);
+  assert.equal((await g.restart().get(null, 'A')).key, newKey);
+});
