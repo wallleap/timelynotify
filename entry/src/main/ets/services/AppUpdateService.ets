@@ -23,12 +23,23 @@ export class AppUpdateService {
   private static inFlight: Promise<AppUpdateCheckStatus> | null = null;
   // 从本应用打开市场后，下一次回前台必须重新确认是否仍有更新。
   private static recheckAfterMarket: boolean = false;
+  // 新市场操作使旧回调失去清除标记的资格；检测也记录发起时的代次。
+  private static marketRecheckGeneration: number = 0;
+  private static inFlightMarketGeneration: number = 0;
 
   /** 应用进入前台后静默检测；失败仅记日志，不向用户弹窗。 */
   static onForeground(ctx: common.UIAbilityContext): void {
     const force: boolean = AppUpdateService.recheckAfterMarket;
-    AppUpdateService.recheckAfterMarket = false;
-    AppUpdateService.check(ctx, force).catch((err: Error) => {
+    const generation: number = AppUpdateService.marketRecheckGeneration;
+    const request: Promise<AppUpdateCheckStatus> = force
+      ? AppUpdateService.checkAfterMarket(ctx, generation) : AppUpdateService.check(ctx, false);
+    request.then((status: AppUpdateCheckStatus) => {
+      // 失败或未知状态留待下一次前台重试；旧结果不能消费后来新建的复查标记。
+      if (force && status !== AppUpdateCheckStatus.UNKNOWN &&
+        generation === AppUpdateService.marketRecheckGeneration) {
+        AppUpdateService.recheckAfterMarket = false;
+      }
+    }).catch((err: Error) => {
       hilog.warn(DOMAIN, TAG, '前台检测更新异常：%{public}s', err.message);
     });
   }
@@ -40,12 +51,27 @@ export class AppUpdateService {
 
   /** 标记从本应用打开应用市场，返回前台时需绕过六小时间隔。 */
   static markMarketOpened(): void {
+    AppUpdateService.marketRecheckGeneration++;
     AppUpdateService.recheckAfterMarket = true;
   }
 
   /** 跳转应用市场失败时撤销强制复查标记。 */
   static cancelMarketRecheck(): void {
+    AppUpdateService.marketRecheckGeneration++;
     AppUpdateService.recheckAfterMarket = false;
+  }
+
+  /** 市场打开前发起的检测不能代替返回复查；先等旧请求结束，再复用或发起本代次检测。 */
+  private static async checkAfterMarket(ctx: common.UIAbilityContext,
+    generation: number): Promise<AppUpdateCheckStatus> {
+    const existing: Promise<AppUpdateCheckStatus> | null = AppUpdateService.inFlight;
+    if (existing && AppUpdateService.inFlightMarketGeneration !== generation) {
+      await existing;
+      if (!AppUpdateService.recheckAfterMarket || generation !== AppUpdateService.marketRecheckGeneration) {
+        return AppUpdateCheckStatus.UNKNOWN;
+      }
+    }
+    return AppUpdateService.check(ctx, true);
   }
 
   /** 复用进行中的请求，并在成功检测后才开始计算下次自动检测间隔。 */
@@ -58,6 +84,7 @@ export class AppUpdateService {
       now - AppUpdateService.lastSuccessfulCheckAt < AUTO_CHECK_INTERVAL_MS) {
       return AppUpdateService.lastStatus;
     }
+    AppUpdateService.inFlightMarketGeneration = AppUpdateService.marketRecheckGeneration;
     const request: Promise<AppUpdateCheckStatus> = AppUpdateService.performCheck(ctx);
     AppUpdateService.inFlight = request;
     try {

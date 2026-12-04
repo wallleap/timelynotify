@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-04T00:20:09Z",
+  "updated_at": "2026-12-04T02:46:34Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "d7b5422b7a406aa1ec0b82117e69858c4dfd7ab7a0ddfa7b81fefd66584897df",
-      "size": 29539,
-      "normalized_sha256": "d7b5422b7a406aa1ec0b82117e69858c4dfd7ab7a0ddfa7b81fefd66584897df"
+      "sha256": "67dd1ad22a731d0a08f3d8f9e350e00d5de5c514344c781f0102e8517d6ccc93",
+      "size": 30893,
+      "normalized_sha256": "67dd1ad22a731d0a08f3d8f9e350e00d5de5c514344c781f0102e8517d6ccc93"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "d34aa620aee3987adafe72c82e2c7752b2227978caac28fbac2403eca17de298",
-      "size": 71442,
-      "normalized_sha256": "d34aa620aee3987adafe72c82e2c7752b2227978caac28fbac2403eca17de298"
+      "sha256": "0c61b90866bba763a439503a20e62710e8195042f31f361eb35cb1c398b71619",
+      "size": 71948,
+      "normalized_sha256": "0c61b90866bba763a439503a20e62710e8195042f31f361eb35cb1c398b71619"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -740,9 +740,9 @@
     },
     "entry/src/main/ets/services/AppUpdateService.ets": {
       "role": "index",
-      "sha256": "34d0b57159a124ff305ff5e63673e8434a1136c104ec3441f72d26ff9965d1ee",
-      "size": 4325,
-      "normalized_sha256": "34d0b57159a124ff305ff5e63673e8434a1136c104ec3441f72d26ff9965d1ee"
+      "sha256": "03acddd33ad6fa7b68a8e765031571ae3a78f9659b4ac51d882076a3d6887010",
+      "size": 5881,
+      "normalized_sha256": "03acddd33ad6fa7b68a8e765031571ae3a78f9659b4ac51d882076a3d6887010"
     },
     "entry/src/main/ets/services/AutoCopyService.ets": {
       "role": "index",
@@ -1750,6 +1750,12 @@
       "sha256": "97ef09dcad809abe6606619ded5f98fe5c3875fb65914d636835ab5291e541cc",
       "size": 19261,
       "normalized_sha256": "97ef09dcad809abe6606619ded5f98fe5c3875fb65914d636835ab5291e541cc"
+    },
+    "scripts/app-update.test.cjs": {
+      "role": "index",
+      "sha256": "7b844446c7a526b4ab57ffc97c75eaaf2a9068c9647d90332a84a4da72af3b2c",
+      "size": 6102,
+      "normalized_sha256": "7b844446c7a526b4ab57ffc97c75eaaf2a9068c9647d90332a84a4da72af3b2c"
     },
     "scripts/client-token-migration.test.cjs": {
       "role": "index",

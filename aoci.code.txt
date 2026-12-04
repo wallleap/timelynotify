@@ -13,7 +13,7 @@ hvigorfile.ts[FV5T]: F:接入Hvigor应用级内置构建任务 | R:code:entry/hv
 oh-package-lock.json5[FV5T]: F:锁定Hypium与Hamock开发依赖版本来源及完整性 | R:code:oh-package.json5 | A:lockfileVersion3 | S:自动生成锁文件由OHPM维护，不能手动改写
 oh-package.json5[FV6T]: F:声明OHPM工程模型、空运行依赖与官方测试开发依赖 | R:code:oh-package-lock.json5 | A:Hypium1.0.25、Hamock1.0.0 | S:无第三方运行依赖不代表没有测试依赖
 .gitmodules[FV6T]: F:声明docs-source文档仓库子模块的检出位置和远程来源 | R:code:scripts/package-local-docs.cjs | A:docs-source | S:文档版本由父仓库gitlink固定，构建应检出该版本而非远端最新分支
-TESTING.md[SQ6S]: F:说明CI、历史选择删除与导出提示边界，以及订阅偏好保存确认和失败恢复验证 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/notify-history-scope.test.cjs,code:scripts/selected-export.test.cjs,code:scripts/all-export.test.cjs | A:Hypium、hdc与Node运行步骤 | S:Node不等于设备；订阅补偿限当前组件，非跨实例崩溃原子；通用读取失败仍回默认；导出离页不取消保存，真实结束解忙；原生Watch与视觉需设备验证
+TESTING.md[SQ6M]: F:说明CI、历史选择删除与设置保存边界，记录应用市场返回复查的成功确认和代次隔离验证 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/all-export.test.cjs,code:scripts/app-update.test.cjs,code:scripts/notify-history-scope.test.cjs | A:Hypium、hdc与Node运行步骤 | S:Node不等于设备；订阅补偿限当前组件非崩溃原子；市场复查失败留标记，旧在途请求不替代返回检测；SDK为替身，不联网或证明真实市场结果
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/scripts/===
 check-immersive-boundary.sh[TQ7T]: F:扫描 ArkTS 代码并阻止组件绕过沉浸材质工具边界 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:脚本参数为可选源码根目录 | S:仅 ImmersiveUtil 可做能力判断与材质实例化；命中违规退出1，扫描错误退出2
@@ -129,7 +129,7 @@ LocalDocumentPage.ets[CU6L]: F:原生阅读离线Markdown与可缩放图片，�
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/ets/services/===
 AppInfoService.ets[DO6S]: F:读取版本签名指纹并组装本地化构建溯源展示复制文本和记录链接 | R:code:entry/src/main/ets/generated/BuildInfo.ets | A:AppInfoService | S:仅RUN_ID非空视为云端构建；签名显示尾8位，读取失败为空
-AppUpdateService.ets[IU6T]: F:集中检查应用市场更新，维护前台节流、并发去重及提示点 | R:code:entry/src/main/ets/common/Constant.ets | A:onForeground、checkManually、markMarketOpened | S:仅成功检测开始六小时节流；失败返回UNKNOWN并保留旧提示，市场返回强制复查
+AppUpdateService.ets[IU6S]: F:集中检测应用市场更新，管理成功节流、并发共享及按代次确认的市场返回复查 | R:code:entry/src/main/ets/common/Constant.ets | A:onForeground、checkManually、markMarketOpened、cancelMarketRecheck | S:成功才节流六小时；市场复查失败保标记下次前台重试，成功按代次消费；先等市场前旧检测再重查，同代共享；手动绕间隔，失败留提示点
 AutoCopyService.ets[DM7M]: F:逐页归并自动复制候选，持久化处理身份与首次历史水位并本地化提示 | R:code:entry/src/main/ets/services/ClipboardService.ets,code:entry/src/main/ets/utils/PreferencesUtil.ets | A:beginSyncRound、collectPage、finishSyncRound | S:首次历史不复制；只复制五分钟内本轮最新未处理项；copy优先否则body，不缓存整轮消息
 ClipboardService.ets[IU5T]: F:封装系统纯文本剪贴板写入并返回成功状态 | R:- | A:ClipboardService.copyText | S:-
 DecryptedNotificationService.ets[IM7S]: F:发布解密后的本地通知和精确点击目标，按语言提供缺省标题正文 | R:code:entry/src/main/ets/utils/NotifyIdentity.ets,code:entry/src/main/ets/model/NotifyMessage.ets | A:DecryptedNotificationService.publish | S:稳定id和label避免重试堆叠；仅归档且实例可确认才打开详情，否则只进首页
@@ -285,6 +285,7 @@ server-switch.test.cjs[TC7S]: F:回归选中ID写盘失败恢复、快速切换�
 server-switch-dialog.test.cjs[TU6M]: F:回归切换弹窗ID和范围两阶段等待失败重试、连点及关闭重开隔离 | R:code:entry/src/main/ets/components/notify/ServerSwitchDialog.ets | A:node --test、TYPESCRIPT_PATH | S:提取真实控制方法，管理器可控替身；关闭不取消已受理ID或范围保存，不证明ArkUI设备视觉
 server-view-mode.test.cjs[TC7S]: F:回归范围保存独立分区、写盘确认失败恢复重启及与配置共用队列 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器，Preferences缓存磁盘及注册为替身；同值先过恢复门禁，不验证真机故障
 notify-history-scope.test.cjs[TU7L]: F:回归历史选择删除门禁、确认快照与收尾隔离，以及真实核验保护和长按分组同步换版丢弃 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:内存SQLite及真实页面方法，可控确认/暂停/身份查询/远端替身；不读应用库、不联网、不加载原生弹窗，不证明真机
+app-update.test.cjs[TU6S]: F:回归市场复查失败未知重试、代次取消、旧在途检测及同代并发和六小时节流 | R:code:entry/src/main/ets/services/AppUpdateService.ets | A:node --test、TYPESCRIPT_PATH | S:独立VM执行完整服务，AppGallery Kit、AppStorage及时钟均替身；不联网、不开市场，不证明设备SDK或真实前后台调度
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/entry/src/main/resources/en_US/element/===
 string.json[FL6L]: F:提供应用页面操作错误、捐赠协议、语言及已选计数未知状态的英文资源 | R:code:entry/src/main/resources/base/element/string.json,code:entry/src/main/ets/services/LanguageService.ets | A:en_US字符串资源、ntf_selected_progress_unknown | S:未知计数仅传总数；占位与默认资源及调用参数对应；en-US映射本目录

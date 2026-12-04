@@ -181,6 +181,19 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 `all-export.test.cjs` 另执行实际订阅读写与确认方法，以独立内存／磁盘替身注入写前、put 后、flush 后失败及异常，验证保存确认、原字符串恢复、恢复失败门禁、重试、初始读取乱序、卸载失效和重复确认。确认框和 Toggle 事件为替身，不验证原生视觉回退、禁用状态或真实 Preferences 故障，未写用户偏好。
 
+## 应用市场返回后的更新复查
+
+`AppUpdateService` 在市场返回的强制检测确认 AVAILABLE 或 CURRENT 后，才消费对应复查标记；检测失败或状态未知时保留标记，下次回前台绕过旧成功结果的六小时节流继续复查，不增加定时重试或错误弹窗。失败仍保留原更新提示点；成功后普通前台检测继续按六小时节流，手动检测继续绕过间隔。
+
+标记采用代次绑定，等待期间新产生的市场操作不被旧结果清除，主动取消标记也不会被旧失败重新激活。若已有检测在打开市场前发起，返回复查等待它结束后再查询，避免用市场操作前的结果替代返回确认；同一代次请求仍共享 SDK 检测，不并发调用。等待期间代次变化或取消后不补发旧代次复查。
+
+`scripts/app-update.test.cjs` 在独立 VM 执行真实服务，使用可控 AppGallery Kit、AppStorage 和时钟替身，覆盖失败／未知重试、标记代次、取消、旧在途检测及同代次并发、节流和手动绕过。测试不联网、不开应用市场，不证明设备 SDK、真实市场结果或实际前后台事件调度。
+
+```bash
+TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules/typescript/lib/typescript.js \
+  node --test scripts/app-update.test.cjs
+```
+
 ## 防止测试自身误判的回归
 
 `scripts/crypto-instrument.test.cjs` 转译并执行设备测试源码，用 Node 密码实现检查固定向量及断言流程，并注入能力缺失、解密环境错误、无关 IV 错误和错误接受篡改标签的情况。它验证这些故障会让用例失败，不代表 Harmony 原生密码测试已执行。
