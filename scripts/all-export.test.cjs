@@ -25,7 +25,7 @@ function fixture() {
     expiresAt: 0, subtitle: '', url: '', copy: '', autoCopy: false });
   const state = { messages: [message(1), message(2)], readError: false, saveError: false, openError: false,
     writeError: false, closeError: false, shortWrite: false, zeroWrite: false, uris: ['test://all.txt'],
-    reads: 0, saves: 0, opens: 0, writes: 0, closes: 0, mode: 0, text: '', toasts: [] };
+    reads: 0, saves: 0, opens: 0, writes: 0, closes: 0, mode: 0, text: '', toasts: [], saveHold: null, onSaveStarted: null };
   const { NotifyExportService } = evaluate(serviceSource, { $r: id => ({ id }), require: name => {
     const mocks = {
       '@kit.ArkTS': { util: { TextEncoder: { create: () => ({ encodeInto: text => new TextEncoder().encode(text) }) } } },
@@ -35,7 +35,11 @@ function fixture() {
           return state.zeroWrite ? 0 : Buffer.byteLength(text, 'utf8') - (state.shortWrite ? 1 : 0); },
         closeSync: () => { state.closes++; if (state.closeError) throw new Error('test-close'); }
       }, picker: { DocumentSaveOptions: class {}, DocumentViewPicker: class {
-        async save() { state.saves++; if (state.saveError) throw new Error('test-save'); return state.uris; }
+        async save() {
+          state.saves++; state.onSaveStarted?.();
+          if (state.saveHold) await state.saveHold;
+          if (state.saveError) throw new Error('test-save'); return state.uris;
+        }
       } } }, '@kit.PerformanceAnalysisKit': { hilog: { warn() {}, info() {} } },
       '../model/NotifyMessage': {}, '../utils/NotifyIdentity': { compareNotifyOrder: (a, b) => b.id - a.id,
         originalDeviceKey: key => key }, './ServerManager': {},
@@ -49,14 +53,25 @@ function fixture() {
     return mocks[name];
   } });
   // 提取真实设置页成功、失败、取消分支与 finally，不复制结果判断。
-  const start = viewSource.indexOf('  private async exportMessages(');
-  const method = viewSource.slice(start, viewSource.indexOf('\n  }', start) + 4);
+  const readMethod = name => {
+    const match = new RegExp(`^  (?:private )?(?:async )?${name}\\(`, 'm').exec(viewSource);
+    return match ? viewSource.slice(match.index, viewSource.indexOf('\n  }', match.index) + 4) : '';
+  };
+  const method = ['exportMessages', 'aboutToAppear', 'aboutToDisappear', 'onExportVisibilityChanged',
+    'canPresentExportResult'].map(readMethod).join('\n');
   const { View } = evaluate(`class View { ${method} }; exports.View=View;`, {
     NotifyExportService, ThemeService: { getAbilityContext: () => ({}) }, $r: (id, count) => ({ id, count }),
     showToast: (_ctx, value) => state.toasts.push(value)
   });
-  const view = new View(); view.exporting = false; view.getUIContext = () => ({});
-  return { state, view, run: () => NotifyExportService.exportAll({}) };
+  const makeView = () => {
+    const view = new View();
+    Object.assign(view, { exporting: false, homeTabIndex: 2, indexPageVisible: true,
+      exportViewMounted: false, exportPresentationGeneration: 0,
+      getUIContext: () => ({}), refreshNotifyEnabled: async () => {} });
+    view.aboutToAppear(); return view;
+  };
+  const view = makeView();
+  return { state, view, makeView, run: () => NotifyExportService.exportAll({}) };
 }
 
 for (const failure of ['open', 'write', 'close', 'shortWrite', 'zeroWrite']) {
@@ -118,4 +133,73 @@ test('短写失败后允许重新导出，成功提示只在重试完整写入�
   assert.equal(f.state.toasts[0], 'app.string.nexport_failed');
   assert.equal(f.state.toasts[1].id, 'app.string.mine_notifyset_exported');
   assert.equal(f.view.exporting, false);
+});
+
+
+/** 延迟真实全量导出服务的选择器替身，保留后续真实序列化和文件完成判断。 */
+function holdSave(f) {
+  let release, entered;
+  f.state.saveHold = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { entered = resolve; });
+  f.state.onSaveStarted = entered;
+  return { release, started };
+}
+
+for (const outcome of ['success', 'failure']) {
+  for (const change of ['hidden', 'hidden-return', 'tab', 'tab-return', 'unmount', 'remount']) {
+    test(`全部导出等待中${change}，迟到${outcome}不提示且原操作结束后才解忙`, async () => {
+      const f = fixture(); const hold = holdSave(f);
+      const exporting = f.view.exportMessages(); await hold.started;
+      if (change === 'hidden' || change === 'hidden-return') {
+        f.view.indexPageVisible = false; f.view.onExportVisibilityChanged?.();
+        if (change === 'hidden-return') { f.view.indexPageVisible = true; f.view.onExportVisibilityChanged?.(); }
+      }
+      if (change === 'tab' || change === 'tab-return') {
+        f.view.homeTabIndex = 0; f.view.onExportVisibilityChanged?.();
+        if (change === 'tab-return') { f.view.homeTabIndex = 2; f.view.onExportVisibilityChanged?.(); }
+      }
+      if (change === 'unmount' || change === 'remount') {
+        f.view.aboutToDisappear?.();
+        if (change === 'remount') f.view.aboutToAppear();
+      }
+      assert.equal(f.view.exporting, true);
+      await f.view.exportMessages(); assert.equal(f.state.saves, 1);
+      f.state.saveError = outcome === 'failure'; hold.release(); await exporting;
+      assert.deepEqual(f.state.toasts, []);
+      assert.equal(f.view.exporting, false);
+      if (outcome === 'success') {
+        assert.equal(JSON.parse(f.state.text).length, 2);
+        assert.equal(f.state.closes, 1);
+      } else assert.equal(f.state.opens, 0);
+    });
+  }
+}
+
+test('隐藏后返回的新会话在旧导出结束后可正常再次导出', async () => {
+  const f = fixture(); const hold = holdSave(f);
+  const old = f.view.exportMessages(); await hold.started;
+  f.view.indexPageVisible = false; f.view.onExportVisibilityChanged?.();
+  f.view.indexPageVisible = true; f.view.onExportVisibilityChanged?.();
+  hold.release(); await old;
+  assert.deepEqual(f.state.toasts, []);
+  f.state.saveHold = null;
+  await f.view.exportMessages();
+  assert.equal(f.state.saves, 2);
+  assert.equal(f.state.toasts[0].id, 'app.string.mine_notifyset_exported');
+  assert.equal(f.view.exporting, false);
+});
+
+test('组件重建后旧导出不提示且不清除新组件实际导出的忙状态', async () => {
+  const f = fixture(); const first = holdSave(f);
+  const old = f.view.exportMessages(); await first.started;
+  f.view.aboutToDisappear?.();
+  const next = f.makeView(); const second = holdSave(f);
+  const latest = next.exportMessages(); await second.started;
+  first.release(); await old;
+  assert.deepEqual(f.state.toasts, []);
+  assert.equal(f.view.exporting, false); assert.equal(next.exporting, true);
+  second.release(); await latest;
+  assert.equal(f.state.toasts.length, 1);
+  assert.equal(f.state.toasts[0].id, 'app.string.mine_notifyset_exported');
+  assert.equal(next.exporting, false);
 });

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-03T15:57:50Z",
+  "updated_at": "2026-12-04T00:00:40Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "434ccab96811a29605133f60f30b090175255e73f1e09ea31ea519364117cba9",
-      "size": 26471,
-      "normalized_sha256": "434ccab96811a29605133f60f30b090175255e73f1e09ea31ea519364117cba9"
+      "sha256": "aff4b2c3682d23cd234df62acd429d6f7994701fd196fac532f7b2e0108ba562",
+      "size": 27703,
+      "normalized_sha256": "aff4b2c3682d23cd234df62acd429d6f7994701fd196fac532f7b2e0108ba562"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "22faca2c6f323ada6d5f8a3fbd76e1d541ad2fda1404f3b2a4391a92a430bebf",
-      "size": 71169,
-      "normalized_sha256": "22faca2c6f323ada6d5f8a3fbd76e1d541ad2fda1404f3b2a4391a92a430bebf"
+      "sha256": "cfefecc658d51e871bafc887482249ecd7002a07723e3f707cca0abbedec195e",
+      "size": 71416,
+      "normalized_sha256": "cfefecc658d51e871bafc887482249ecd7002a07723e3f707cca0abbedec195e"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -494,9 +494,9 @@
     },
     "entry/src/main/ets/components/minesections/NotifySettingsSection.ets": {
       "role": "index",
-      "sha256": "769a966cf5c4ac20d8284071d7beedeb3765048edebb85c07066a7b99c3c910b",
-      "size": 7687,
-      "normalized_sha256": "769a966cf5c4ac20d8284071d7beedeb3765048edebb85c07066a7b99c3c910b"
+      "sha256": "c92a2d16160dcf378eb35f9612835c4a54db65cecb0f4e85bd1811deb6f2eac6",
+      "size": 9258,
+      "normalized_sha256": "c92a2d16160dcf378eb35f9612835c4a54db65cecb0f4e85bd1811deb6f2eac6"
     },
     "entry/src/main/ets/components/notify/NotifyContentState.ets": {
       "role": "index",
@@ -1747,9 +1747,9 @@
     },
     "scripts/all-export.test.cjs": {
       "role": "index",
-      "sha256": "b5804518cc8cdfc186e169b59a2f40bb5c59e343a834574ba9d04e2d2a770d80",
-      "size": 7257,
-      "normalized_sha256": "b5804518cc8cdfc186e169b59a2f40bb5c59e343a834574ba9d04e2d2a770d80"
+      "sha256": "a8f1efd6c3ec17f929f36f42efa60583232481fb52bf74af94c751bfb1f830ab",
+      "size": 11134,
+      "normalized_sha256": "a8f1efd6c3ec17f929f36f42efa60583232481fb52bf74af94c751bfb1f830ab"
     },
     "scripts/client-token-migration.test.cjs": {
       "role": "index",

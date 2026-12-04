@@ -7,7 +7,7 @@ import { NotifyExportService } from '../../services/NotifyExportService';
 import { ThemeService } from '../../services/ThemeService';
 import showToast from '../showToast';
 import { getDialogMaterial } from '../../utils/ImmersiveUtil';
-import { DOMAIN } from '../../common/Constant';
+import { DOMAIN, KEY_HOME_TAB_INDEX, KEY_INDEX_PAGE_VISIBLE } from '../../common/Constant';
 import { SettingGroup } from '../settings/SettingGroup';
 import { SettingCell } from '../settings/SettingCell';
 import { SettingArrow } from '../settings/SettingArrow';
@@ -24,9 +24,33 @@ export struct NotifySettingsSection {
   @State notifyEnabled: boolean = false;
   // 是否正在执行通知导出（读取本地缓存 + 保存全程置 true，防止重复触发）
   @State exporting: boolean = false;
+  // 复用主页可见状态，不由父页面维护第二套导出生命周期。
+  @StorageProp(KEY_HOME_TAB_INDEX) @Watch('onExportVisibilityChanged') homeTabIndex: number = 0;
+  @StorageProp(KEY_INDEX_PAGE_VISIBLE) @Watch('onExportVisibilityChanged') indexPageVisible: boolean = true;
+  private exportViewMounted: boolean = false;
+  // 离页后即使回到同一 Tab，也不能接收离开前的导出提示。
+  private exportPresentationGeneration: number = 0;
 
   aboutToAppear() {
+    this.exportViewMounted = true;
+    this.exportPresentationGeneration++;
     this.refreshNotifyEnabled();
+  }
+
+  aboutToDisappear() {
+    this.exportViewMounted = false;
+    this.exportPresentationGeneration++;
+  }
+
+  /** 隐藏或离开“我的”使旧提示失效，不取消文件保存或提前解除忙状态。 */
+  private onExportVisibilityChanged(): void {
+    if (!this.indexPageVisible || this.homeTabIndex !== 2) this.exportPresentationGeneration++;
+  }
+
+  /** 结果提示仅交付发起时的可见组件会话；普通数据同步不影响此代次。 */
+  private canPresentExportResult(generation: number): boolean {
+    return this.exportViewMounted && this.indexPageVisible && this.homeTabIndex === 2 &&
+      generation === this.exportPresentationGeneration;
   }
 
   build() {
@@ -145,17 +169,20 @@ export struct NotifySettingsSection {
     if (this.exporting) {
       return; // 防重复触发
     }
+    const generation: number = this.exportPresentationGeneration;
     const uiCtx: UIContext = this.getUIContext();
     const ctx: common.UIAbilityContext | null = ThemeService.getAbilityContext(uiCtx);
     if (!ctx) {
-      showToast(uiCtx, $r('app.string.mine_notifyset_ctx_failed'));
+      if (this.canPresentExportResult(generation)) {
+        showToast(uiCtx, $r('app.string.mine_notifyset_ctx_failed'));
+      }
       return;
     }
     this.exporting = true;
     try {
       const result = await NotifyExportService.exportAll(ctx);
-      if (result.cancelled) {
-        return; // 用户取消保存，静默结束
+      if (!this.canPresentExportResult(generation) || result.cancelled) {
+        return; // 用户取消或原会话已离开，静默结束
       }
       if (!result.ok) {
         showToast(uiCtx, result.errorMsg.length > 0 ? result.errorMsg : $r('app.string.mine_notifyset_export_failed'));
@@ -163,6 +190,7 @@ export struct NotifySettingsSection {
       }
       showToast(uiCtx, $r('app.string.mine_notifyset_exported', result.count), 1500);
     } finally {
+      // 门禁只属于本组件实例，实际导出完成后释放；离页期间仍防止本实例重复触发。
       this.exporting = false;
     }
   }
