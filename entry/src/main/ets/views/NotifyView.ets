@@ -1813,6 +1813,8 @@ export struct NotifyView {
         shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded) :
         hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded),
       inSheet: !this.detailInlineMode,
+      // 内嵌详情会被首页底部导航遮挡；Sheet 浮在导航上层，只避让系统手势区。
+      contentBottomInset: this.detailInlineMode ? this.statusBottomInset : this.navBarHeight,
       detailScroller: this.detailScroller,
       selectionController: this.detailSelectionController,
       onOpenUrl: (url: string) => {
