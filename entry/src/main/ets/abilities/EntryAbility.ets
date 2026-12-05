@@ -363,6 +363,16 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 左侧避让宽度按官方口径取矩形右边界；无左侧矩形时归零。 */
+  private avoidAreaLeftPx(area: window.AvoidArea): number {
+    return area.leftRect.width > 0 ? area.leftRect.left + area.leftRect.width : 0;
+  }
+
+  /** 右侧避让宽度必须按窗口右边界反推；rightRect.width 本身不是到屏幕边缘的避让宽度。 */
+  private avoidAreaRightPx(area: window.AvoidArea, windowWidthPx: number): number {
+    return area.rightRect.width > 0 ? Math.max(0, windowWidthPx - area.rightRect.left) : 0;
+  }
+
   /** 计算状态栏/导航条避让高度（px → vp）写入 AppStorage，页面通过 @StorageProp 读取 */
   private refreshSafeAreaStorage(): void {
     if (!this.mainWindow) {
@@ -380,10 +390,13 @@ export default class EntryAbility extends UIAbility {
       // 横屏左右：摄像头挖孔避让区。部分设备同时把侧边宽度反映在系统避让区，取两者较大值。
       const cutout: window.AvoidArea =
         this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+      const windowWidthPx: number = this.mainWindow.getWindowProperties().windowRect.width;
       const topVp: number = sysArea.topRect.height / density;
       const bottomVp: number = indicator.bottomRect.height / density;
-      const cutoutLeftVp: number = Math.max(sysArea.leftRect.width, cutout.leftRect.width) / density;
-      const cutoutRightVp: number = Math.max(sysArea.rightRect.width, cutout.rightRect.width) / density;
+      const cutoutLeftVp: number =
+        Math.max(this.avoidAreaLeftPx(sysArea), this.avoidAreaLeftPx(cutout)) / density;
+      const cutoutRightVp: number =
+        Math.max(this.avoidAreaRightPx(sysArea, windowWidthPx), this.avoidAreaRightPx(cutout, windowWidthPx)) / density;
       AppStorage.setOrCreate(KEY_STATUS_BAR_HEIGHT, topVp);
       AppStorage.setOrCreate(KEY_NAV_BAR_HEIGHT, bottomVp);
       AppStorage.setOrCreate(KEY_CUTOUT_LEFT_VP, cutoutLeftVp);
