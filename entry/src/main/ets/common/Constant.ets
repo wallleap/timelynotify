@@ -29,3 +29,12 @@ export const KEY_APP_UPDATE_AVAILABLE: string = 'appUpdateAvailable';
 
 /** AppStorage 键：应用内语言切换信号（LanguageService 切换成功后自增，Index 监听并整树重建） */
 export const KEY_LANGUAGE_REFRESH_SIGNAL: string = 'languageRefreshSignal';
+
+/** AppStorage 键：主窗口实际宽度（vp），旋转、分屏和自由窗口尺寸变化时由 EntryAbility 更新。 */
+export const KEY_WINDOW_WIDTH_VP: string = 'windowWidthVp';
+
+/** AppStorage 键：主窗口实际高度（vp），表单按窗口可用空间而不是整屏高度压缩。 */
+export const KEY_WINDOW_HEIGHT_VP: string = 'windowHeightVp';
+
+/** AppStorage 键：软键盘当前高度（vp），居中表单据此压缩固定高度并保留操作按钮。 */
+export const KEY_KEYBOARD_HEIGHT_VP: string = 'keyboardHeightVp';

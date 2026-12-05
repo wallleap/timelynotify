@@ -19,7 +19,15 @@ import {
   KEY_STATUS_BAR_HEIGHT
 } from '../utils/ImmersiveUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { DOMAIN, KEY_HOME_TAB_INDEX, KEY_NOTIFY_OPEN_REQUEST, KEY_NOTIFY_REFRESH_SIGNAL } from '../common/Constant';
+import {
+  DOMAIN,
+  KEY_HOME_TAB_INDEX,
+  KEY_KEYBOARD_HEIGHT_VP,
+  KEY_NOTIFY_OPEN_REQUEST,
+  KEY_NOTIFY_REFRESH_SIGNAL,
+  KEY_WINDOW_HEIGHT_VP,
+  KEY_WINDOW_WIDTH_VP
+} from '../common/Constant';
 
 const TAG: string = 'EntryAbility';
 
@@ -40,6 +48,14 @@ export default class EntryAbility extends UIAbility {
         this.refreshSafeAreaStorage();
       }
     };
+  // 键盘高度按主窗口全局同步；居中表单只在键盘真正弹出时压缩，不依赖横竖屏媒体查询。
+  private keyboardHeightChangeCallback: (height: number) => void = (height: number): void => {
+    AppStorage.setOrCreate(KEY_KEYBOARD_HEIGHT_VP, this.pxToVp(height));
+  };
+  // 旋转、分屏和自由窗口拖拽都会改变窗口实际尺寸；表单高度必须使用窗口尺寸而非整屏尺寸。
+  private windowSizeChangeCallback: (size: window.Size) => void = (size: window.Size): void => {
+    this.writeWindowSizeVp(size.width, size.height);
+  };
   // 冷启动读偏好时也可能收到下一条点击；只交付最新 Want 的跳转结果。
   private pushClickSequence: number = 0;
 
@@ -227,14 +243,17 @@ export default class EntryAbility extends UIAbility {
       return;
     }
     this.mainWindow = win;
+    // 窗口尺寸与键盘状态和沉浸布局是否成功无关；先写入初始值并监听后续变化。
+    AppStorage.setOrCreate(KEY_KEYBOARD_HEIGHT_VP, 0);
+    this.refreshWindowSizeStorage(win);
+    this.registerWindowEvents(win);
     win.setWindowLayoutFullScreen(true).then(() => {
       this.immersiveEnabled = true;
       hilog.info(DOMAIN, TAG, '沉浸式布局已开启');
       // 状态栏透明背景 + 文字颜色跟随当前深浅色
       this.refreshSystemBarStyle();
-      // 先读取初始避让区，再监听旋转、分屏、折叠和自由窗口变化产生的更新。
+      // 先读取初始避让区；后续由已注册的窗口事件在旋转、分屏、折叠时更新。
       this.refreshSafeAreaStorage();
-      this.registerAvoidAreaChange(win);
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG, '沉浸式布局开启失败 code=%{public}d msg=%{public}s，回退默认布局',
         err.code, err.message);
@@ -244,13 +263,15 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
-  /** 注册主窗口避让区监听；注册失败只影响动态更新，初始避让值仍可使用。 */
-  private registerAvoidAreaChange(win: window.Window): void {
+  /** 注册主窗口避让区、尺寸和键盘监听；注册失败只影响动态更新，初始值仍可使用。 */
+  private registerWindowEvents(win: window.Window): void {
     try {
       win.on('avoidAreaChange', this.avoidAreaChangeCallback);
+      win.on('windowSizeChange', this.windowSizeChangeCallback);
+      win.on('keyboardHeightChange', this.keyboardHeightChangeCallback);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      hilog.warn(DOMAIN, TAG, '注册避让区监听失败：%{public}s', msg);
+      hilog.warn(DOMAIN, TAG, '注册主窗口事件监听失败：%{public}s', msg);
     }
   }
 
@@ -261,9 +282,38 @@ export default class EntryAbility extends UIAbility {
     }
     try {
       this.mainWindow.off('avoidAreaChange', this.avoidAreaChangeCallback);
+      this.mainWindow.off('windowSizeChange', this.windowSizeChangeCallback);
+      this.mainWindow.off('keyboardHeightChange', this.keyboardHeightChangeCallback);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      hilog.warn(DOMAIN, TAG, '注销避让区监听失败：%{public}s', msg);
+      hilog.warn(DOMAIN, TAG, '注销主窗口事件监听失败：%{public}s', msg);
+    }
+  }
+
+  /** 读取主窗口实际尺寸并写入 AppStorage；智慧多窗下不能使用整屏尺寸替代。 */
+  private refreshWindowSizeStorage(win: window.Window): void {
+    try {
+      const rect = win.getWindowProperties().windowRect;
+      this.writeWindowSizeVp(rect.width, rect.height);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '读取主窗口尺寸失败：%{public}s', msg);
+    }
+  }
+
+  /** 窗口事件统一按当前密度换算为 vp，UI 侧直接使用响应式值。 */
+  private writeWindowSizeVp(widthPx: number, heightPx: number): void {
+    AppStorage.setOrCreate(KEY_WINDOW_WIDTH_VP, this.pxToVp(widthPx));
+    AppStorage.setOrCreate(KEY_WINDOW_HEIGHT_VP, this.pxToVp(heightPx));
+  }
+
+  /** 当前密度不可用时按 1 处理，避免初始化异常把尺寸写成 NaN。 */
+  private pxToVp(px: number): number {
+    try {
+      const density: number = display.getDefaultDisplaySync().densityPixels;
+      return density > 0 ? px / density : px;
+    } catch (_err) {
+      return px;
     }
   }
 

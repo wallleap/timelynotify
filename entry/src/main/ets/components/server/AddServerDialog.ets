@@ -1,11 +1,9 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { display, window } from '@kit.ArkUI';
 import { ServerEntry } from '../../model/ServerEntry';
 import { ServerManager } from '../../services/ServerManager';
 import { KEY_ANTI_PEEP_BLUR } from '../../services/AntiPeepService';
 import showToast from '../showToast';
-import { DOMAIN } from '../../common/Constant';
-import { AppContextStore } from '../../common/AppContextStore';
+import { DOMAIN, KEY_KEYBOARD_HEIGHT_VP, KEY_WINDOW_HEIGHT_VP } from '../../common/Constant';
 
 const TAG: string = 'AddServerDlg';
 
@@ -27,76 +25,22 @@ export struct AddServerDialog {
   @State inputName: string = '';
   @State inputToken: string = '';
   @State adding: boolean = false;
-  // 手机横屏配键盘时可用高度很短；仅在键盘真正弹出且窗口较矮时压缩表单。
-  @State private compactLandscape: boolean = false;
-  @State private compactDialogHeight: number = 220;
-  private keyboardHeightPx: number = 0;
-  private currentWindow: window.Window | null = null;
-  private dialogMounted: boolean = false;
-  private keyboardHeightCallback: (height: number) => void = (height: number): void => {
-    this.keyboardHeightPx = height;
-    this.updateCompactLandscape();
-  };
-  private displayChangeCallback: () => void = (): void => {
-    this.updateCompactLandscape();
-  };
+  // 主窗口尺寸和键盘高度由 EntryAbility 全局同步，避免每个弹窗重复持有窗口监听。
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
+  @StorageProp(KEY_KEYBOARD_HEIGHT_VP) keyboardHeightVp: number = 0;
   // 添加成功回调（可选，用于外层刷新等）
   onAdded: (entry: ServerEntry | null) => void = (_e: ServerEntry | null) => {
   };
 
-  aboutToAppear(): void {
-    this.dialogMounted = true;
-    const context = AppContextStore.getInstance().getContext();
-    if (context) {
-      window.getLastWindow(context).then((win: window.Window) => {
-        // 弹窗可能在窗口查找期间关闭；过期 Promise 不能再持有窗口监听。
-        if (!this.dialogMounted) {
-          return;
-        }
-        this.currentWindow = win;
-        win.on('keyboardHeightChange', this.keyboardHeightCallback);
-      }).catch(() => {
-        hilog.warn(DOMAIN, TAG, '监听键盘高度失败');
-      });
-    }
-    try {
-      display.on('change', this.displayChangeCallback);
-    } catch (_err) {
-      hilog.warn(DOMAIN, TAG, '监听显示变化失败');
-    }
-  }
-
-  aboutToDisappear(): void {
-    this.dialogMounted = false;
-    if (this.currentWindow) {
-      try {
-        this.currentWindow.off('keyboardHeightChange', this.keyboardHeightCallback);
-      } catch (_err) {
-        hilog.warn(DOMAIN, TAG, '注销键盘高度监听失败');
-      }
-      this.currentWindow = null;
-    }
-    try {
-      display.off('change', this.displayChangeCallback);
-    } catch (_err) {
-      hilog.warn(DOMAIN, TAG, '注销显示变化监听失败');
-    }
-  }
-
   /** 键盘弹出且纵向空间不足时切换到紧凑高度；键盘收起后恢复自然表单。 */
-  private updateCompactLandscape(): void {
-    try {
-      const currentDisplay: display.Display = display.getDefaultDisplaySync();
-      const density: number = currentDisplay.densityPixels > 0 ? currentDisplay.densityPixels : 1;
-      const heightVp: number = currentDisplay.height / density;
-      const keyboardVp: number = this.keyboardHeightPx / density;
-      // 预留键盘间隔和顶部安全边距；至少保留一个输入项与固定按钮所需的高度。
-      const availableVp: number = heightVp - keyboardVp - 32;
-      this.compactDialogHeight = Math.max(160, Math.min(220, availableVp));
-      this.compactLandscape = this.keyboardHeightPx > 0 && heightVp <= 700;
-    } catch (_err) {
-      this.compactLandscape = this.keyboardHeightPx > 0;
-    }
+  private isCompactLandscape(): boolean {
+    return this.keyboardHeightVp > 0 && this.windowHeightVp > 0 && this.windowHeightVp <= 700;
+  }
+
+  /** 预留键盘间隔和顶部安全边距；至少保留一个输入项与固定按钮所需的高度。 */
+  private compactDialogHeight(): number {
+    const availableVp: number = this.windowHeightVp - this.keyboardHeightVp - 32;
+    return Math.max(160, Math.min(220, availableVp));
   }
 
   // 带标题标签的输入项
@@ -113,7 +57,7 @@ export struct AddServerDialog {
       Stack() {
         TextInput({ placeholder: placeholder, text: value })
           .width('100%')
-          .height(this.compactLandscape ? 38 : 42)
+          .height(this.isCompactLandscape() ? 38 : 42)
           .backgroundColor(Color.Transparent)
           .borderRadius(8)
           .padding({ left: 12, right: 12 })
@@ -126,7 +70,7 @@ export struct AddServerDialog {
             onChanged(val);
           });
       }
-      .width('100%').height(this.compactLandscape ? 38 : 42).borderRadius(8)
+      .width('100%').height(this.isCompactLandscape() ? 38 : 42).borderRadius(8)
       .backgroundColor($r('app.color.color_bg_input_glass'));
     }
     .width('100%')
@@ -158,15 +102,15 @@ export struct AddServerDialog {
     .width('100%')
     // 短横屏根高度固定，滚动区通过权重压缩；竖屏保持自然高度和原有最大比例。
     // 紧凑模式不能再给 Scroll 大 maxHeight，否则它会占满 Column 并把固定按钮挤出可视区。
-    .layoutWeight(this.compactLandscape ? 1 : 0)
-    .constraintSize(this.compactLandscape ? {} : { maxHeight: '60%' })
+    .layoutWeight(this.isCompactLandscape() ? 1 : 0)
+    .constraintSize(this.isCompactLandscape() ? {} : { maxHeight: '60%' })
     .scrollBar(BarState.Auto)
     .edgeEffect(EdgeEffect.Spring);
 
     Row({ space: 8 }) {
       Button($r('app.string.common_cancel'))
         .layoutWeight(1)
-        .height(this.compactLandscape ? 36 : 40)
+        .height(this.isCompactLandscape() ? 36 : 40)
         .fontSize(14)
         .backgroundColor(Color.Transparent)
         .fontColor($r('app.color.color_text_secondary'))
@@ -178,7 +122,7 @@ export struct AddServerDialog {
 
       Button(this.adding ? $r('app.string.srvadd_adding') : $r('app.string.srvadd_add'))
         .layoutWeight(1)
-        .height(this.compactLandscape ? 36 : 40)
+        .height(this.isCompactLandscape() ? 36 : 40)
         .fontSize(14)
         .backgroundColor($r('app.color.color_brand'))
         .borderRadius(8)
@@ -191,13 +135,13 @@ export struct AddServerDialog {
   }
 
   build() {
-    if (this.compactLandscape) {
+    if (this.isCompactLandscape()) {
       Column({ space: 8 }) {
         this.dialogBody();
       }
       .padding({ left: 18, right: 18, top: 12, bottom: 12 })
       .width('100%')
-      .height(this.compactDialogHeight)
+      .height(this.compactDialogHeight())
       .backgroundColor(Color.Transparent)
       .borderRadius(14)
       .clip(true);

@@ -2,7 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { NotifyMessageService } from '../services/NotifyMessageService';
 import { ExternalLinkService } from '../services/ExternalLinkService';
 import { AppContextStore } from '../common/AppContextStore';
-import { DOMAIN } from '../common/Constant';
+import { DOMAIN, KEY_KEYBOARD_HEIGHT_VP, KEY_WINDOW_HEIGHT_VP } from '../common/Constant';
 import showToast from './showToast';
 
 const TAG: string = 'ClientTokenDlg';
@@ -26,6 +26,9 @@ export struct ClientTokenDialog {
   @State inputToken: string = '';
   // 同一份输入只允许一个保存任务，失败后保留输入供用户重试。
   @State saving: boolean = false;
+  // 主窗口尺寸和键盘高度由 EntryAbility 全局同步；短窗口弹键盘时压缩表单并固定按钮。
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
+  @StorageProp(KEY_KEYBOARD_HEIGHT_VP) keyboardHeightVp: number = 0;
 
   // 拉取当前已保存的 token 预填
   getInitToken: () => string = () => '';
@@ -40,14 +43,20 @@ export struct ClientTokenDialog {
     this.inputToken = this.getInitToken();
   }
 
-  build() {
-    Column({ space: 12 }) {
-      Text($r('app.string.clitoken_title'))
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .width('100%')
-        .textAlign(TextAlign.Center);
+  /** 键盘弹出且窗口较矮时压缩表单；键盘收起后恢复自然内容高度。 */
+  private isCompactLandscape(): boolean {
+    return this.keyboardHeightVp > 0 && this.windowHeightVp > 0 && this.windowHeightVp <= 700;
+  }
 
+  /** 可用高度减去键盘和系统避让间隔，保证取消/保存始终留在可视区。 */
+  private compactDialogHeight(): number {
+    const availableVp: number = this.windowHeightVp - this.keyboardHeightVp - 32;
+    return Math.max(150, Math.min(200, availableVp));
+  }
+
+  @Builder
+  private tokenFormFields() {
+    Column({ space: 12 }) {
       Column({ space: 4 }) {
         Text($r('app.string.clitoken_hint_usage'))
           .fontSize(12)
@@ -74,43 +83,84 @@ export struct ClientTokenDialog {
         .type(InputType.Password)
         .enabled(!this.saving)
         .width('100%')
-        .height(42)
+        .height(this.isCompactLandscape() ? 38 : 42)
         .backgroundColor($r('app.color.color_bg_input_glass'))
         .borderRadius(8)
         .padding({ left: 12, right: 12 })
         .onChange((val: string) => {
           this.inputToken = val;
         });
-
-      Row({ space: 8 }) {
-        Button($r('app.string.common_cancel'))
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .backgroundColor(Color.Transparent)
-          .fontColor($r('app.color.color_text_secondary'))
-          .borderRadius(8)
-          .onClick(() => {
-            this.close();
-          });
-
-        Button($r('app.string.common_save'))
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .backgroundColor($r('app.color.color_brand'))
-          .borderRadius(8)
-          .enabled(!this.saving)
-          .onClick(() => {
-            this.save();
-          });
-      }
-      .width('100%');
     }
-    .width('100%')
-    .padding(18)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14);
+    .width('100%');
+  }
+
+  @Builder
+  private dialogBody() {
+    Text($r('app.string.clitoken_title'))
+      .fontSize(17)
+      .fontWeight(FontWeight.Bold)
+      .width('100%')
+      .textAlign(TextAlign.Center);
+
+    if (this.isCompactLandscape()) {
+      // 紧凑模式只滚动说明和输入框，标题与按钮固定，避免系统只保证输入框可见而遮住按钮。
+      Scroll() {
+        this.tokenFormFields();
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.Spring);
+    } else {
+      this.tokenFormFields();
+    }
+
+    Row({ space: 8 }) {
+      Button($r('app.string.common_cancel'))
+        .layoutWeight(1)
+        .height(this.isCompactLandscape() ? 36 : 40)
+        .fontSize(14)
+        .backgroundColor(Color.Transparent)
+        .fontColor($r('app.color.color_text_secondary'))
+        .borderRadius(8)
+        .onClick(() => {
+          this.close();
+        });
+
+      Button($r('app.string.common_save'))
+        .layoutWeight(1)
+        .height(this.isCompactLandscape() ? 36 : 40)
+        .fontSize(14)
+        .backgroundColor($r('app.color.color_brand'))
+        .borderRadius(8)
+        .enabled(!this.saving)
+        .onClick(() => {
+          this.save();
+        });
+    }
+    .width('100%');
+  }
+
+  build() {
+    if (this.isCompactLandscape()) {
+      Column({ space: 8 }) {
+        this.dialogBody();
+      }
+      .width('100%')
+      .height(this.compactDialogHeight())
+      .padding({ left: 18, right: 18, top: 12, bottom: 12 })
+      .backgroundColor(Color.Transparent)
+      .borderRadius(14)
+      .clip(true);
+    } else {
+      Column({ space: 12 }) {
+        this.dialogBody();
+      }
+      .width('100%')
+      .padding(18)
+      .backgroundColor(Color.Transparent)
+      .borderRadius(14);
+    }
   }
 
   private close(): void {
