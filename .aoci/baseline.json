@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-05T09:19:10Z",
+  "updated_at": "2026-12-05T09:40:13Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "bd8c2736f5c803d15a887c3a1f0f9c281d249bc713b0377746c4455eccb4149a",
-      "size": 39640,
-      "normalized_sha256": "bd8c2736f5c803d15a887c3a1f0f9c281d249bc713b0377746c4455eccb4149a"
+      "sha256": "9e52906369ce1e843f82c88a1ae581c7e466e6c99fbbe644ebb309b4e9879cba",
+      "size": 39845,
+      "normalized_sha256": "9e52906369ce1e843f82c88a1ae581c7e466e6c99fbbe644ebb309b4e9879cba"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "afc537b86ad2b744cbc21a398b6ad39e4aed0b3e1e07e96d7af400a40945e6fa",
-      "size": 74120,
-      "normalized_sha256": "afc537b86ad2b744cbc21a398b6ad39e4aed0b3e1e07e96d7af400a40945e6fa"
+      "sha256": "b687157c5f0f2718e70372a231fba405953b4c5c477c180c742efb9ddaf3de75",
+      "size": 74278,
+      "normalized_sha256": "b687157c5f0f2718e70372a231fba405953b4c5c477c180c742efb9ddaf3de75"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -327,9 +327,9 @@
     },
     "entry/src/main/ets/components/notify/NotifyEditActionBar.ets": {
       "role": "index",
-      "sha256": "a14ad2de1ed2cf105e66fac45b4c6216cb8dbf8e89bbc438cd354737e3d99750",
-      "size": 2282,
-      "normalized_sha256": "a14ad2de1ed2cf105e66fac45b4c6216cb8dbf8e89bbc438cd354737e3d99750"
+      "sha256": "c568dd9847d43ad1a3d875329c99abac844fc4906653af48096e36f5b9a3a474",
+      "size": 2487,
+      "normalized_sha256": "c568dd9847d43ad1a3d875329c99abac844fc4906653af48096e36f5b9a3a474"
     },
     "entry/src/main/ets/components/notify/NotifyGroupCard.ets": {
       "role": "index",
@@ -375,9 +375,9 @@
     },
     "entry/src/main/ets/components/notify/NotifyMessageDetail.ets": {
       "role": "index",
-      "sha256": "94eeee5d834ede0856e86486a3808f181f4b7ed78cca7986d33b11036a0c7314",
-      "size": 38331,
-      "normalized_sha256": "94eeee5d834ede0856e86486a3808f181f4b7ed78cca7986d33b11036a0c7314"
+      "sha256": "f4c5054ad9c690170129e3d18b93fd3570a7a87250b417cfd9eb78e507707382",
+      "size": 38591,
+      "normalized_sha256": "f4c5054ad9c690170129e3d18b93fd3570a7a87250b417cfd9eb78e507707382"
     },
     "entry/src/main/ets/components/notify/NotifyMessageList.ets": {
       "role": "index",
@@ -519,9 +519,9 @@
     },
     "entry/src/main/ets/pages/Index.ets": {
       "role": "index",
-      "sha256": "f25485dcdc1c64bd896c401aeb8ae5bad39e64357b872810e15150fa103d2fb8",
-      "size": 17658,
-      "normalized_sha256": "f25485dcdc1c64bd896c401aeb8ae5bad39e64357b872810e15150fa103d2fb8"
+      "sha256": "1fc97e51def5443022fc033684ce4e46fae30613a70d67336893056ecb6c0328",
+      "size": 17659,
+      "normalized_sha256": "1fc97e51def5443022fc033684ce4e46fae30613a70d67336893056ecb6c0328"
     },
     "entry/src/main/ets/pages/LocalDocumentPage.ets": {
       "role": "index",
@@ -693,9 +693,9 @@
     },
     "entry/src/main/ets/utils/ImmersiveUtil.ets": {
       "role": "index",
-      "sha256": "c188ff90a018d3e9ee8a9b40276d5f3cad4877ee99f1cbac55c792713bd467f4",
-      "size": 18442,
-      "normalized_sha256": "c188ff90a018d3e9ee8a9b40276d5f3cad4877ee99f1cbac55c792713bd467f4"
+      "sha256": "6b864fe3e5b12516a5afe98c6dd53199ae9aaab853cadac685912aa418ecd23c",
+      "size": 18490,
+      "normalized_sha256": "6b864fe3e5b12516a5afe98c6dd53199ae9aaab853cadac685912aa418ecd23c"
     },
     "entry/src/main/ets/utils/JwsUtil.ets": {
       "role": "index",
@@ -735,9 +735,9 @@
     },
     "entry/src/main/ets/views/NotifyView.ets": {
       "role": "index",
-      "sha256": "0fb258f95d89cb291de4f662d310926c857a933fe8b8ea978edd3df83f2d2d52",
-      "size": 210108,
-      "normalized_sha256": "0fb258f95d89cb291de4f662d310926c857a933fe8b8ea978edd3df83f2d2d52"
+      "sha256": "d57c1d77fab8b7cfa04df509a7566ac68713e58de693b7ec095302cbfc11c46d",
+      "size": 210846,
+      "normalized_sha256": "d57c1d77fab8b7cfa04df509a7566ac68713e58de693b7ec095302cbfc11c46d"
     },
     "entry/src/main/ets/views/ServerView.ets": {
       "role": "index",
