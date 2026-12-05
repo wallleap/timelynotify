@@ -59,8 +59,8 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:foreground",
         "startWindowBackground": "$color:color_brand",
-        // 跟随系统在方向允许范围内旋转；系统旋转锁开启时保持锁定方向。
-        "orientation": "auto_rotation_restricted",
+        // 跟随系统在方向允许范围内旋转并受系统旋转锁控制；可用方向按设备形态由系统决定，手机不进入反向竖屏。
+        "orientation": "auto_rotation_unspecified",
         "exported": true,
         "metadata": [
           {
