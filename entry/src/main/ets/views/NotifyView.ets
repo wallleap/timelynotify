@@ -569,6 +569,10 @@ export struct NotifyView {
     return this.compactLandscapeDetailWidthVp > 0;
   }
 
+  private useCompactTitleActions(): boolean {
+    return this.useCompactSearchEntry() && this.detailInlineMode && this.showDetail;
+  }
+
   @Builder
   fallbackTitleBar() {
     NotifyTitleBar({
@@ -579,6 +583,7 @@ export struct NotifyView {
       // 临时滚动胶囊接管搜索入口时，不再同时显示标题栏右侧的搜索图标。
       searchCollapsed: this.searchCollapsed && !this.searchCollapseTransitionVisible &&
         !this.searchCompactTransitionVisible,
+      compactActions: this.useCompactTitleActions(),
       onOpenSettings: () => this.handleMoreClicked(),
       onToggleSelection: () => this.handleMultiSelectClicked(),
       onDelete: () => this.handleDeletePillClicked(),
@@ -607,7 +612,11 @@ export struct NotifyView {
         isEditing: this.isEditing,
         useHdsLayout: true,
         searchCollapsed: this.searchCollapsed,
-        onOpenSettings: () => this.handleMoreClicked()
+        compactActions: this.useCompactTitleActions(),
+        onOpenSettings: () => this.handleMoreClicked(),
+        onToggleSelection: () => this.handleMultiSelectClicked(),
+        onDelete: () => this.handleDeletePillClicked(),
+        onSearch: () => this.enterSearch()
       })
         .opacity((this.searchTransitionVisible ? 0 : this.searchCompactTransitionVisible ?
           1 - this.searchCompactTransitionProgress : 1) * this.handTitleOpacity)
@@ -1555,23 +1564,25 @@ export struct NotifyView {
     if (this.searchActive || this.searchTransitionVisible || this.searchCompactTransitionVisible) {
       return [];
     }
-    const items: HdsNavigationMenuItemOptions[] = [
-      {
-        content: {
-          label: this.isEditing ? $r('app.string.common_cancel') : $r('app.string.notify_multi_select'),
-          isEnabled: !this.handSwitching,
-          type: TextStyleMode.NORMAL,
-          action: (): void => this.handleMultiSelectClicked()
-        }
-      },
-      {
-        content: {
-          icon: $r('app.media.trash'),
-          isEnabled: !this.handSwitching,
-          action: (): void => this.handleDeletePillClicked()
-        }
+    const items: HdsNavigationMenuItemOptions[] = [];
+    if (this.useCompactTitleActions()) {
+      return items;
+    }
+    items.push({
+      content: {
+        label: this.isEditing ? $r('app.string.common_cancel') : $r('app.string.notify_multi_select'),
+        isEnabled: !this.handSwitching,
+        type: TextStyleMode.NORMAL,
+        action: (): void => this.handleMultiSelectClicked()
       }
-    ];
+    });
+    items.push({
+      content: {
+        icon: $r('app.media.trash'),
+        isEnabled: !this.handSwitching,
+        action: (): void => this.handleDeletePillClicked()
+      }
+    });
     if (this.searchCollapsed && !this.isEditing && !this.searchCollapseTransitionVisible) {
       items.push({ content: { icon: $r('app.media.search'), isEnabled: !this.handSwitching,
         action: (): void => this.enterSearch() } });
@@ -1579,10 +1590,13 @@ export struct NotifyView {
     return this.holdingLeft ? items.reverse() : items;
   }
 
-  /** 原生菜单图标 40vp、文字胶囊 64vp、项间隔 8vp；左侧通过端侧留白保持 16vp 边距。 */
+  /** 原生菜单图标 40vp、文字胶囊 64vp、项间隔 8vp；矮横屏详情改用自定义紧凑操作区。 */
   private getTitleMenuEndPadding(): LengthMetrics {
+    if (this.useCompactTitleActions()) {
+      return LengthMetrics.vp(16);
+    }
     const hasSearch: boolean = this.searchCollapsed && !this.isEditing && !this.searchCollapseTransitionVisible;
-    const menuWidth: number = 64 + 40 + 8 + (hasSearch ? 40 + 8 : 0);
+    const menuWidth: number = 64 + 40 + 8 + (hasSearch ? 48 : 0);
     return LengthMetrics.vp(16 + Math.max(0, this.searchViewportWidth - 32 - menuWidth) * this.handMenuProgress);
   }
 
