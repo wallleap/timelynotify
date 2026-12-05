@@ -322,9 +322,10 @@ struct Index {
     return this.isWideScreen || this.isCompactLandscape();
   }
 
-  /** 手机横屏隐藏状态栏后仍保留一级标题的上边距，避免标题贴近圆角屏幕边缘。 */
+  /** 手机横屏隐藏状态栏后仍保留一级标题的上边距；降级标题栏自身贴顶，不再外移。 */
   private compactLandscapeTopInset(): number {
-    return this.isCompactLandscape() && this.statusBarHeight === 0 ? COMPACT_LANDSCAPE_TITLE_TOP_INSET : 0;
+    return this.isCompactLandscape() && this.statusBarHeight === 0 &&
+      shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? COMPACT_LANDSCAPE_TITLE_TOP_INSET : 0;
   }
 
   /** 矮横屏分栏边界按整块屏幕半宽；右侧挖孔预留条从详情半宽内扣除。 */

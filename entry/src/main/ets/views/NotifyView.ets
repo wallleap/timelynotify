@@ -1233,6 +1233,19 @@ export struct NotifyView {
     this.publishSearchBackState();
     // 收起状态从右侧图标原位展开，结束后再挂载输入框和键盘。
     if (this.searchCollapsed) {
+      // 矮横屏高度紧张，图标搜索直接切换为输入框，不播放横跨标题区的胶囊动画。
+      if (this.useCompactSearchEntry()) {
+        this.searchCollapseTransitionVisible = false;
+        this.searchCompactTransitionVisible = false;
+        this.searchCompactTransitionProgress = 1;
+        this.searchActive = true;
+        this.searchTransitioning = false;
+        this.publishSearchBackState();
+        this.finishSearchEntryPreview();
+        this.applyHoldingHandSide();
+        setTimeout(() => this.focusSearchInput(), 32);
+        return;
+      }
       this.prepareSearchCompactTransition(this.searchCollapseTransitionVisible);
       this.searchCompactTransitionProgress = 0;
       this.searchCollapseTransitionVisible = false;
@@ -1323,6 +1336,16 @@ export struct NotifyView {
     this.searchActive = false;
     // 从输入框反向收回右侧图标，保留进入搜索前的列表滚动位置。
     if (this.searchCollapsed) {
+      if (this.useCompactSearchEntry()) {
+        this.searchCollapseTransitionVisible = false;
+        this.searchCompactTransitionVisible = false;
+        this.searchCompactTransitionProgress = 0;
+        this.searchTransitioning = false;
+        this.publishSearchBackState();
+        this.applyHoldingHandSide();
+        this.finishSearchExpandAtTop();
+        return;
+      }
       this.searchTransitioning = true;
       this.searchCompactTransitionProgress = 1;
       this.searchCompactTransitionVisible = true;
