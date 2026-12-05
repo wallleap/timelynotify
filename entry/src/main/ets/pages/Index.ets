@@ -29,8 +29,9 @@ const STANDARD_TAB_BAR_HEIGHT: number = 56;
 const FLOATING_TAB_BAR_HEIGHT: number = 64;
 // 无导航指示条时对应悬浮导航栏的 padding_level8 底距。
 const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
-// 手机横屏高度成为主要约束：750vp 已能容纳双栏，矮窗口改用侧栏释放底部空间。
-const COMPACT_LANDSCAPE_MIN_WIDTH: number = 750;
+// 手机横屏高度成为主要约束：700vp 已足够容纳侧栏和列表，矮窗口改用侧栏释放底部空间。
+// Pura X View 横屏约 744vp，虽未达到 750vp 详情断点，仍应使用同一紧凑导航形态。
+const COMPACT_LANDSCAPE_MIN_WIDTH: number = 700;
 const COMPACT_LANDSCAPE_MAX_HEIGHT: number = 500;
 const COMPACT_LANDSCAPE_TITLE_TOP_INSET: number = 12;
 const WIDE_SCREEN_MIN_WIDTH: number = 1440;
@@ -69,7 +70,7 @@ struct Index {
   @StorageProp(KEY_NOTIFY_SEARCH_BACK_ACTIVE) notifySearchBackActive: boolean = false;
   @StorageProp(KEY_NOTIFY_SYNC_PROGRESS) syncProgress: string = '';
   // ─── 一多适配三形态：窗口断点经 mediaquery 监听实时刷新 ───
-  // <750vp 单栏：底部 Tabs，详情为半模态 Sheet；
+  // <750vp 单栏：默认底部 Tabs，手机矮横屏也会改用侧边导航，详情为半模态 Sheet；
   // 750~1440vp 双栏：默认底部 Tabs，手机矮横屏改用侧边导航释放纵向空间；
   // ≥1440vp 三栏：左侧侧边导航栏，内容占剩余宽度（详情面板仍在 NotifyView 内最右）
   @State isWideScreen: boolean = false;
@@ -224,7 +225,8 @@ struct Index {
     this.barSelectedIndex = this.currentIndex;
     NotifySyncService.getInstance().setTabIndex(this.currentIndex);
     // 一多：≥1440vp（对齐官方 xl 断点）进入三栏形态：左侧侧边导航 + 内容占剩余宽度；
-    // 750~1440vp 双栏形态默认沿用底部 Tabs；矮横屏由 useSideNavigation 额外切换侧边导航。
+    // 750~1440vp 双栏形态默认沿用底部 Tabs；矮横屏由 useSideNavigation 额外切换侧边导航，
+    // 700~750vp 的窄横屏仍保持单栏详情，但同样使用侧边导航释放高度。
     // 使用 UIContext.getMediaQuery()，顶层 mediaquery.matchMediaSync 已弃用
     this.wideScreenListener = this.getUIContext().getMediaQuery()
       .matchMediaSync(`(min-width: ${WIDE_SCREEN_MIN_WIDTH}vp)`);
