@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-05T14:33:18Z",
+  "updated_at": "2026-12-05T14:41:37Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "18f9784c3fcf492978b1d1cdf44e6a8d83ee5ee6decd6e04c7e0f6432ff626d7",
-      "size": 41243,
-      "normalized_sha256": "18f9784c3fcf492978b1d1cdf44e6a8d83ee5ee6decd6e04c7e0f6432ff626d7"
+      "sha256": "4479a9676fbc8f1de3823428841a8dd4595af005544ffd4c3530c239c2da7356",
+      "size": 41256,
+      "normalized_sha256": "4479a9676fbc8f1de3823428841a8dd4595af005544ffd4c3530c239c2da7356"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "c3df3e988e1c10ea477910976850a832451a654270203f676eb0d8a84095cd17",
-      "size": 75262,
-      "normalized_sha256": "c3df3e988e1c10ea477910976850a832451a654270203f676eb0d8a84095cd17"
+      "sha256": "a42caf8856a1301727c6d303269a7e651429ba094260ba4c9514fceafcc4a199",
+      "size": 75411,
+      "normalized_sha256": "a42caf8856a1301727c6d303269a7e651429ba094260ba4c9514fceafcc4a199"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -525,21 +525,21 @@
     },
     "entry/src/main/ets/pages/LocalDocumentPage.ets": {
       "role": "index",
-      "sha256": "e579ed9894ec17c894eb251baf36468179b2389e9a4bfcd1964e82f2c6acc886",
-      "size": 21213,
-      "normalized_sha256": "e579ed9894ec17c894eb251baf36468179b2389e9a4bfcd1964e82f2c6acc886"
+      "sha256": "d6d74e219b07fd20d0876488761128c4284866c55eb748e54683cb19b4e99f6d",
+      "size": 21440,
+      "normalized_sha256": "d6d74e219b07fd20d0876488761128c4284866c55eb748e54683cb19b4e99f6d"
     },
     "entry/src/main/ets/pages/PersonalizationSettings.ets": {
       "role": "index",
-      "sha256": "0c1205409d9c4d1eee0d7b62d505809ca75490af23dcd29d54aac0c6128c1626",
-      "size": 19132,
-      "normalized_sha256": "0c1205409d9c4d1eee0d7b62d505809ca75490af23dcd29d54aac0c6128c1626"
+      "sha256": "523a9e09fc132204955d4fc20db52269255bdf13004f3598e58a005d9427b3a3",
+      "size": 19361,
+      "normalized_sha256": "523a9e09fc132204955d4fc20db52269255bdf13004f3598e58a005d9427b3a3"
     },
     "entry/src/main/ets/pages/SharePage.ets": {
       "role": "index",
-      "sha256": "304e0c71d2bcf95fdf1ef0e9f5cc92ed5908b48c87cea916b4a6a1bf1b9b6a96",
-      "size": 16841,
-      "normalized_sha256": "304e0c71d2bcf95fdf1ef0e9f5cc92ed5908b48c87cea916b4a6a1bf1b9b6a96"
+      "sha256": "1f843da4b268d8e055cf795045d671f011f4950d3b861a176b4229557d2ba65c",
+      "size": 17070,
+      "normalized_sha256": "1f843da4b268d8e055cf795045d671f011f4950d3b861a176b4229557d2ba65c"
     },
     "entry/src/main/ets/services/AntiPeepService.ets": {
       "role": "index",
@@ -693,9 +693,9 @@
     },
     "entry/src/main/ets/utils/ImmersiveUtil.ets": {
       "role": "index",
-      "sha256": "d53526005304c285fac2e8c69a357f978560459dc1cbb713fd2b5010362bcdc7",
-      "size": 20368,
-      "normalized_sha256": "d53526005304c285fac2e8c69a357f978560459dc1cbb713fd2b5010362bcdc7"
+      "sha256": "527c4126d29a85cb1ac2a1a2d30e09ab5b8e7eb50eded192707587e00873a47b",
+      "size": 20701,
+      "normalized_sha256": "527c4126d29a85cb1ac2a1a2d30e09ab5b8e7eb50eded192707587e00873a47b"
     },
     "entry/src/main/ets/utils/JwsUtil.ets": {
       "role": "index",
