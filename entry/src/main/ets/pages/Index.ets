@@ -2,6 +2,7 @@ import { NotifyView } from '../views/NotifyView';
 import { MineView } from '../views/MineView';
 import { ServerView } from '../views/ServerView';
 import {
+  isCompactLandscapeWindow,
   KEY_CUTOUT_LEFT_VP,
   KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
@@ -29,10 +30,7 @@ const STANDARD_TAB_BAR_HEIGHT: number = 56;
 const FLOATING_TAB_BAR_HEIGHT: number = 64;
 // 无导航指示条时对应悬浮导航栏的 padding_level8 底距。
 const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
-// 手机横屏高度成为主要约束：700vp 已足够容纳侧栏和列表，矮窗口改用侧栏释放底部空间。
-// Pura X View 横屏约 744vp，虽未达到 750vp 详情断点，仍应使用同一紧凑导航形态。
-const COMPACT_LANDSCAPE_MIN_WIDTH: number = 700;
-const COMPACT_LANDSCAPE_MAX_HEIGHT: number = 500;
+// 手机矮横屏的判定共享给独立路由页；Pura X View 横屏约 744vp 也使用该紧凑形态。
 const COMPACT_LANDSCAPE_TITLE_TOP_INSET: number = 12;
 const WIDE_SCREEN_MIN_WIDTH: number = 1440;
 
@@ -135,12 +133,12 @@ struct Index {
     .tabBar(this.tabBuilder(this.tabs[0], 0));
 
     TabContent() {
-      ServerView()
+      ServerView({ statusBottomInset: bottomInset })
     }
     .tabBar(this.tabBuilder(this.tabs[1], 1));
 
     TabContent() {
-      MineView()
+      MineView({ statusBottomInset: bottomInset })
     }
     .tabBar(this.tabBuilder(this.tabs[2], 2))
   }
@@ -205,9 +203,9 @@ struct Index {
             compactLandscapeDetailWidthVp: this.compactLandscapeDetailWidth()
           });
         } else if (this.currentIndex === 1) {
-          ServerView()
+          ServerView({ statusBottomInset: this.navBarHeight })
         } else {
-          MineView()
+          MineView({ statusBottomInset: this.navBarHeight })
         }
       }
       .layoutWeight(1)
@@ -312,11 +310,7 @@ struct Index {
 
   /** 手机横屏的短窗口：宽度已够双栏但高度不足时，侧边导航比底部 Tab 更能保留正文空间。 */
   private isCompactLandscape(): boolean {
-    return this.windowWidthVp >= COMPACT_LANDSCAPE_MIN_WIDTH &&
-      this.windowWidthVp < WIDE_SCREEN_MIN_WIDTH &&
-      this.windowHeightVp > 0 &&
-      this.windowHeightVp <= COMPACT_LANDSCAPE_MAX_HEIGHT &&
-      this.windowWidthVp > this.windowHeightVp;
+    return isCompactLandscapeWindow(this.windowWidthVp, this.windowHeightVp, WIDE_SCREEN_MIN_WIDTH);
   }
 
   /** 宽屏 breakpoint 与手机矮横屏共用同一套侧边导航实现。 */

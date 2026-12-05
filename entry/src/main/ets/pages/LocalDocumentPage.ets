@@ -7,7 +7,7 @@ import { uniformTypeDescriptor as utd } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AppContextStore } from '../common/AppContextStore';
-import { DOMAIN } from '../common/Constant';
+import { DOMAIN, KEY_WINDOW_HEIGHT_VP, KEY_WINDOW_WIDTH_VP } from '../common/Constant';
 import showToast from '../components/showToast';
 import { ClipboardService } from '../services/ClipboardService';
 import { ExternalLinkService, USE_DOCS_URL } from '../services/ExternalLinkService';
@@ -19,6 +19,7 @@ import {
 } from '../services/LocalDocumentService';
 import {
   KEY_CUTOUT_LEFT_VP,
+  getCompactLandscapePageTopInset,
   KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
@@ -42,6 +43,8 @@ struct LocalDocumentPage {
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
   @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
   @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
+  @StorageProp(KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 0;
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
   @State pageTitle: string = '';
   @State loading: boolean = true;
   @State loadFailed: boolean = false;
@@ -278,7 +281,7 @@ struct LocalDocumentPage {
         Row().width(32).height(32).hitTestBehavior(HitTestMode.None);
       }
     }
-    .width('100%').padding({ left: 8, right: 8, top: 12 + this.statusBarHeight, bottom: 12 })
+    .width('100%').padding({ left: 8, right: 8, top: 16 + this.statusBarHeight, bottom: 12 })
     .backgroundBlurStyle(resolveBlurStyle('bar')!).backgroundColor($r('app.color.color_bg_glass'))
     .onAreaChange((_old: Area, area: Area) => {
       this.updateTitleBarBottom((area.globalPosition.y as number) + (area.height as number));
@@ -431,8 +434,13 @@ struct LocalDocumentPage {
   }
 
   /** 横屏左右挖孔只内收交互内容，文档背景仍铺满窗口。 */
-  private horizontalCutoutPadding(): Padding {
-    return { left: this.cutoutLeftVp, right: this.cutoutRightVp };
+  private pageEdgePadding(includeCompactTopInset: boolean): Padding {
+    return {
+      left: this.cutoutLeftVp,
+      right: this.cutoutRightVp,
+      top: includeCompactTopInset ?
+        getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight) : 0
+    };
   }
 
   build() {
@@ -476,14 +484,14 @@ struct LocalDocumentPage {
       .mode(NavigationMode.Stack)
       // 原生 Scroll 保留导航绑定，但不启用默认滚动背景；标题显隐由 onDidScroll 单独控制。
       .bindToScrollable([this.scroller])
-      .padding(this.horizontalCutoutPadding())
+      .padding(this.pageEdgePadding(true))
       .width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
     } else {
       Stack({ alignContent: Alignment.Top }) {
         this.documentBody();
         this.fallbackTitleBar();
       }
-      .padding(this.horizontalCutoutPadding())
+      .padding(this.pageEdgePadding(false))
       .width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
     }
   }

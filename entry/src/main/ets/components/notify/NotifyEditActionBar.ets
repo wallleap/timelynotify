@@ -1,4 +1,4 @@
-import { resolveBlurStyle, shouldUseSystemMaterialPath } from '../../utils/ImmersiveUtil';
+import { getBottomContentClearance, resolveBlurStyle } from '../../utils/ImmersiveUtil';
 
 /** 通知多选模式底部操作栏；选择状态与实际动作均由 NotifyView 管理。 */
 @Component
@@ -12,7 +12,6 @@ export struct NotifyEditActionBar {
   @Prop bottomInset: number = 0;
   // 手机矮横屏垂直空间紧张，手势指示条上方只保留紧凑间距。
   @Prop compactLandscape: boolean = false;
-  @Prop immersiveLightEnabled: boolean = true;
   onCancel: () => void = () => {};
   onToggleAll: () => void = () => {};
   onExport: () => void = () => {};
@@ -25,7 +24,7 @@ export struct NotifyEditActionBar {
     if (this.bottomInset <= this.navBarHeight) {
       return this.navBarHeight + 12;
     }
-    return shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? this.navBarHeight + 72 : this.navBarHeight + 64;
+    return getBottomContentClearance(this.bottomInset, this.navBarHeight);
   }
 
   build() {

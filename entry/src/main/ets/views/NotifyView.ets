@@ -18,6 +18,7 @@ import { EncryptionConfig } from '../model/EncryptionConfig';
 import { EncryptionConfigService } from '../services/EncryptionConfigService';
 import { DeviceRegisterService } from '../services/DeviceRegisterService';
 import {
+  getBottomContentClearance,
   getDialogBackgroundOptions,
   getDialogMaterial,
   getSheetTitleBar,
@@ -912,6 +913,11 @@ export struct NotifyView {
     .zIndex(2);
   }
 
+  /** 列表末尾与悬浮按钮共用的底部留白，由主页传入的实际底部遮挡决定。 */
+  private contentBottomClearance(): number {
+    return getBottomContentClearance(this.statusBottomInset, this.navBarHeight);
+  }
+
   /** 分组模式下用独立平铺层承载搜索；底层分组 List 始终保留节点和滚动位置。 */
   @Builder
   private searchPreview() {
@@ -957,7 +963,7 @@ export struct NotifyView {
           }.onClick(() => this.loadMoreSearch());
         }
         ListItem() {
-          Row().width('100%').height(this.navBarHeight + 72);
+          Row().width('100%').height(this.contentBottomClearance());
         }
       }
       .width('100%')
@@ -1831,8 +1837,8 @@ export struct NotifyView {
       flatLoadingMore: this.flatLoadingMore,
       statusBarHeight: this.statusBarHeight,
       navBarHeight: this.navBarHeight,
+      bottomSpacerHeight: this.contentBottomClearance(),
       topInset: this.getListTopInset(),
-      immersiveLightEnabled: this.immersiveLightEnabled,
       listScroller: this.scroller,
       scrollToBottomSignal: this.scrollToBottomSignal,
       onListTopChange: (top: number) => {
@@ -1892,7 +1898,6 @@ export struct NotifyView {
       navBarHeight: this.navBarHeight,
       bottomInset: this.statusBottomInset,
       compactLandscape: this.compactLandscapeDetailWidthVp > 0,
-      immersiveLightEnabled: this.immersiveLightEnabled,
       onCancel: () => this.exitEditMode(),
       onToggleAll: () => this.toggleAllSelection(),
       onExport: () => this.handleExportSelected(),
@@ -2634,7 +2639,7 @@ export struct NotifyView {
     .attributeModifier(IMMERSIVE_GROUP_TOGGLE_MODIFIER)
     // 分组切换固定在上方，与下方 44vp 的跳底按钮间隔 12vp；跳底隐藏时也不移动。
     .margin({ left: this.holdingLeft ? 16 : 0, right: this.holdingLeft ? 0 : 16,
-      bottom: this.navBarHeight + 72 + 44 + 12 })
+      bottom: this.contentBottomClearance() + 44 + 12 })
     .opacity(this.handOpacity)
     .translate({ x: (this.holdingLeft ? -64 : 64) * (1 - this.handOpacity) })
     .hitTestBehavior(this.handSwitching ? HitTestMode.None : HitTestMode.Default)
@@ -2681,7 +2686,7 @@ export struct NotifyView {
     .attributeModifier(IMMERSIVE_GROUP_TOGGLE_MODIFIER)
     // 普通与搜索列表均使用下方固定位置，不随分组按钮显隐而移动。
     .margin({ left: this.holdingLeft ? 16 : 0, right: this.holdingLeft ? 0 : 16,
-      bottom: this.navBarHeight + 72 })
+      bottom: this.contentBottomClearance() })
     .opacity(this.handOpacity)
     // 握姿换侧仍由 handOpacity 驱动横向退出/进入，与滚动显隐的纵向过渡独立。
     .translate({ x: (this.holdingLeft ? -64 : 64) * (1 - this.handOpacity) })

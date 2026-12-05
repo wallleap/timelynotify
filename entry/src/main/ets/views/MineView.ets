@@ -8,6 +8,7 @@ import { DonationService } from '../services/DonationService';
 import { HoldingHandService } from '../services/HoldingHandService';
 import { DOMAIN, KEY_HOME_TAB_INDEX, KEY_INDEX_PAGE_VISIBLE } from '../common/Constant';
 import {
+  getBottomContentClearance,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
   shouldUseSystemMaterialPath,
@@ -36,6 +37,8 @@ enum NotificationPermissionStatus {
 // 我的页 - 展示个人设置入口
 @Component
 export struct MineView {
+  // 主页按底部或侧边导航形态传入的底部遮挡。
+  @Prop statusBottomInset: number = 0;
   // 握姿只交换标题与主题切换器的位置，不改变主题选项顺序。
   @State holdingLeft: boolean = false;
   // 换侧时先淡出标题与主题切换器，再在新侧淡入。
@@ -343,9 +346,8 @@ export struct MineView {
         // 底部版本与备案信息
         AboutFooter();
 
-        // 底部占位：随内容一起滚动，末尾卡片才能滑入 TabBar 毛玻璃下方（padding 是硬边界做不到）
-        // TabBar 总高 = 56 + 导航条高度，占位 72 保持视觉余量不变
-        Row().width('100%').height(this.navBarHeight + 72);
+        // 底部占位随内容一起滚动，并按实际导航形态计算；侧边导航不再预留底部 Tab 高度。
+        Row().width('100%').height(getBottomContentClearance(this.statusBottomInset, this.navBarHeight));
       }.width('100%') // 左右避让边距（顶/底避让由首尾占位实现）
       .padding({ left: 16, right: 16 });
     }

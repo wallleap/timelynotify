@@ -7,13 +7,14 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { SOURCE_CODE_URL } from '../services/AppInfoService';
 import {
   KEY_CUTOUT_LEFT_VP,
+  getCompactLandscapePageTopInset,
   KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
   shouldUseSystemMaterialPath
 } from '../utils/ImmersiveUtil';
 import { hdsMaterial, HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
-import { DOMAIN } from '../common/Constant';
+import { DOMAIN, KEY_WINDOW_HEIGHT_VP, KEY_WINDOW_WIDTH_VP } from '../common/Constant';
 import { AppContextStore } from '../common/AppContextStore';
 
 const TAG: string = 'SharePage';
@@ -27,6 +28,8 @@ struct SharePage {
   @StorageProp('navBarHeight') navBarHeight: number = 24;
   @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
   @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
+  @StorageProp(KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 0;
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
   // 沉浸光感用户开关（API 26+ 生效；MineView Toggle 切换后经 AppStorage 同步，此处自动重渲染切换分支）
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
   @State loadingProgress: number = 0;
@@ -107,7 +110,7 @@ struct SharePage {
     .padding({
       left: 8,
       right: 8,
-      top: 12 + this.statusBarHeight,
+      top: 16 + this.statusBarHeight,
       bottom: 12
     })
     // blurStyle 只做模糊不调色 → 必须叠加半透明底色才看得到毛玻璃
@@ -236,8 +239,13 @@ struct SharePage {
   }
 
   /** 独立路由页同样避开横屏左右挖孔，防止网页内容和顶栏按钮被遮挡。 */
-  private horizontalCutoutPadding(): Padding {
-    return { left: this.cutoutLeftVp, right: this.cutoutRightVp };
+  private pageEdgePadding(includeCompactTopInset: boolean): Padding {
+    return {
+      left: this.cutoutLeftVp,
+      right: this.cutoutRightVp,
+      top: includeCompactTopInset ?
+        getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight) : 0
+    };
   }
 
   build() {
@@ -299,7 +307,7 @@ struct SharePage {
       // Web 本身无 ArkTS Scroller 控制器（NestedScrollInfo.parent 要求 Scroller），
       // 故此处不通过 bindToNestedScrollable 绑定 Web 嵌套滚动；titleBar 原生 systemMaterialEffect
       // 仍可在内容滚入顶栏背面时提供沉浸光感视觉效果
-      .padding(this.horizontalCutoutPadding())
+      .padding(this.pageEdgePadding(true))
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));
@@ -310,7 +318,7 @@ struct SharePage {
         // 顶栏层（上层）：blurStyle + 半透明底色糊住下层 WebView 内容
         this.fallbackTitleBar()
       }
-      .padding(this.horizontalCutoutPadding())
+      .padding(this.pageEdgePadding(false))
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));

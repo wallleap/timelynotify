@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { LengthMetrics } from '@kit.ArkUI';
 import {
+  getBottomContentClearance,
   getDialogMaterial,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
@@ -22,6 +23,8 @@ const FAQ_URL: string = `${USE_DOCS_URL}/faq/`;
 // 服务页 - 直接展示服务器列表，右上角 + 走 HdsNavigation 系统 menu 槽位（材质由 HDS 自动渲染），点击弹窗添加服务器
 @Component
 export struct ServerView {
+  // 主页按底部或侧边导航形态传入的底部遮挡。
+  @Prop statusBottomInset: number = 0;
   // 标题操作跟随握姿；正文与添加弹窗保持原有阅读方向。
   @State holdingLeft: boolean = false;
   // 标题等原生菜单到位后再淡入，避免移动过程中遮挡新标题。
@@ -352,8 +355,8 @@ export struct ServerView {
         this.doc();
         this.question();
 
-        // 底部占位
-        Row().width('100%').height(this.navBarHeight + 72);
+        // 底部占位按实际导航形态计算；侧边导航不再预留底部 Tab 高度。
+        Row().width('100%').height(getBottomContentClearance(this.statusBottomInset, this.navBarHeight));
       }
       .width('100%')
       .padding({ left: 16, right: 16 });
