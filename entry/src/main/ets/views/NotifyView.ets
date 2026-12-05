@@ -2065,8 +2065,9 @@ export struct NotifyView {
     const titleInset: number = fallbackActiveSearch ? this.getFallbackActiveSearchInset(contentTop) :
       this.fallbackTitleBarBottom >= 0 && contentTop >= 0
       ? Math.max(0, this.fallbackTitleBarBottom - contentTop) : 0;
+    // 矮横屏搜索入口固定为标题栏图标且不会在回顶时恢复长条，不再为隐藏入口保留整行高度。
     const searchInset: number = fallbackActiveSearch || this.isEditing ||
-      shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? 0 :
+      shouldUseSystemMaterialPath(this.immersiveLightEnabled) || this.useCompactSearchEntry() ? 0 :
       SEARCH_BAR_GAP + SEARCH_BAR_HEIGHT + SEARCH_BAR_BOTTOM_GAP;
     if (this.serverErrorBanner.length === 0) {
       return titleInset + searchInset;
