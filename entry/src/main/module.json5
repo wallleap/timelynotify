@@ -59,6 +59,8 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:foreground",
         "startWindowBackground": "$color:color_brand",
+        // 跟随系统在方向允许范围内旋转；系统旋转锁开启时保持锁定方向。
+        "orientation": "auto_rotation_restricted",
         "exported": true,
         "metadata": [
           {

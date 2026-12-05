@@ -28,6 +28,18 @@ export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
   // 沉浸式布局是否开启成功；失败（如自由窗口场景）时保持默认布局，页面不做额外避让
   private immersiveEnabled: boolean = false;
+  // 旋转、分屏和折叠变化时系统逐个类型推送避让区；任一相关类型变化后重新读取完整状态栏/手势条高度。
+  private avoidAreaChangeCallback: (options: window.AvoidAreaOptions) => void =
+    (options: window.AvoidAreaOptions): void => {
+      if (!this.immersiveEnabled) {
+        return;
+      }
+      if (options.type === window.AvoidAreaType.TYPE_SYSTEM ||
+        options.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR ||
+        options.type === window.AvoidAreaType.TYPE_CUTOUT) {
+        this.refreshSafeAreaStorage();
+      }
+    };
   // 冷启动读偏好时也可能收到下一条点击；只交付最新 Want 的跳转结果。
   private pushClickSequence: number = 0;
 
@@ -65,6 +77,7 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     this.pushClickSequence++;
+    this.unregisterAvoidAreaChange();
     NotifySyncService.getInstance().pause();
     hilog.info(DOMAIN, TAG, 'Ability onDestroy');
   }
@@ -95,6 +108,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    this.unregisterAvoidAreaChange();
+    this.mainWindow = null;
+    this.immersiveEnabled = false;
     hilog.info(DOMAIN, TAG, 'Ability onWindowStageDestroy');
   }
 
@@ -216,8 +232,9 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, TAG, '沉浸式布局已开启');
       // 状态栏透明背景 + 文字颜色跟随当前深浅色
       this.refreshSystemBarStyle();
-      // 计算状态栏/导航条高度写入 AppStorage，供页面 @StorageProp 读取避让
+      // 先读取初始避让区，再监听旋转、分屏、折叠和自由窗口变化产生的更新。
       this.refreshSafeAreaStorage();
+      this.registerAvoidAreaChange(win);
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG, '沉浸式布局开启失败 code=%{public}d msg=%{public}s，回退默认布局',
         err.code, err.message);
@@ -225,6 +242,29 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate(KEY_STATUS_BAR_HEIGHT, 0);
       AppStorage.setOrCreate(KEY_NAV_BAR_HEIGHT, 0);
     });
+  }
+
+  /** 注册主窗口避让区监听；注册失败只影响动态更新，初始避让值仍可使用。 */
+  private registerAvoidAreaChange(win: window.Window): void {
+    try {
+      win.on('avoidAreaChange', this.avoidAreaChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注册避让区监听失败：%{public}s', msg);
+    }
+  }
+
+  /** 窗口销毁或 Ability 销毁时注销监听，避免向已销毁窗口交付回调。 */
+  private unregisterAvoidAreaChange(): void {
+    if (!this.mainWindow) {
+      return;
+    }
+    try {
+      this.mainWindow.off('avoidAreaChange', this.avoidAreaChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注销避让区监听失败：%{public}s', msg);
+    }
   }
 
   /** 按当前深浅色模式设置状态栏样式：背景透明，文字颜色黑/白自适应 */
