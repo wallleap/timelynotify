@@ -15,7 +15,9 @@ import {
   KEY_NOTIFY_EDITING,
   KEY_NOTIFY_SEARCH_BACK_ACTIVE,
   KEY_NOTIFY_SEARCH_BACK_SIGNAL,
-  KEY_NOTIFY_SYNC_PROGRESS
+  KEY_NOTIFY_SYNC_PROGRESS,
+  KEY_WINDOW_HEIGHT_VP,
+  KEY_WINDOW_WIDTH_VP
 } from '../common/Constant';
 import { NotifySyncService } from '../services/NotifySyncService';
 import { AntiPeepService } from '../services/AntiPeepService';
@@ -25,6 +27,10 @@ const STANDARD_TAB_BAR_HEIGHT: number = 56;
 const FLOATING_TAB_BAR_HEIGHT: number = 64;
 // 无导航指示条时对应悬浮导航栏的 padding_level8 底距。
 const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
+// 手机横屏高度成为主要约束：750vp 已能容纳双栏，矮窗口改用侧栏释放底部空间。
+const COMPACT_LANDSCAPE_MIN_WIDTH: number = 750;
+const COMPACT_LANDSCAPE_MAX_HEIGHT: number = 500;
+const WIDE_SCREEN_MIN_WIDTH: number = 1440;
 
 // 底部 Tab 项定义
 interface TabItem {
@@ -37,6 +43,9 @@ interface TabItem {
 @Component
 struct Index {
   @StorageProp('navBarHeight') navBarHeight: number = 0;
+  // 主窗口尺寸由 EntryAbility 同步；矮横屏在 1440vp 前也切换侧边导航，避免底部 Tab 挤占正文。
+  @StorageProp(KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 0;
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
   // 沉浸光感用户开关（API 26+ 生效；MineView Toggle 切换后经 AppStorage 同步，此处自动重渲染切换分支）
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
   // 当前选中 Tab：经 @StorageLink 双向同步到 AppStorage，NotifyView 通过 @Watch 监听以在切走时退出多选模式
@@ -54,7 +63,7 @@ struct Index {
   @StorageProp(KEY_NOTIFY_SYNC_PROGRESS) syncProgress: string = '';
   // ─── 一多适配三形态：窗口断点经 mediaquery 监听实时刷新 ───
   // <750vp 单栏：底部 Tabs，详情为半模态 Sheet；
-  // 750~1440vp 双栏：底部 Tabs，详情由 NotifyView 内嵌右侧固定宽面板；
+  // 750~1440vp 双栏：默认底部 Tabs，手机矮横屏改用侧边导航释放纵向空间；
   // ≥1440vp 三栏：左侧侧边导航栏，内容占剩余宽度（详情面板仍在 NotifyView 内最右）
   @State isWideScreen: boolean = false;
   private wideScreenListener: mediaquery.MediaQueryListener | undefined = undefined;
@@ -201,9 +210,10 @@ struct Index {
     this.barSelectedIndex = this.currentIndex;
     NotifySyncService.getInstance().setTabIndex(this.currentIndex);
     // 一多：≥1440vp（对齐官方 xl 断点）进入三栏形态：左侧侧边导航 + 内容占剩余宽度；
-    // 750~1440vp 双栏形态沿用底部 Tabs，详情面板由 NotifyView 内部呈现。
+    // 750~1440vp 双栏形态默认沿用底部 Tabs；矮横屏由 useSideNavigation 额外切换侧边导航。
     // 使用 UIContext.getMediaQuery()，顶层 mediaquery.matchMediaSync 已弃用
-    this.wideScreenListener = this.getUIContext().getMediaQuery().matchMediaSync('(min-width: 1440vp)');
+    this.wideScreenListener = this.getUIContext().getMediaQuery()
+      .matchMediaSync(`(min-width: ${WIDE_SCREEN_MIN_WIDTH}vp)`);
     this.isWideScreen = this.wideScreenListener.matches;
     this.wideScreenListener.on('change', (result: mediaquery.MediaQueryResult) => {
       this.isWideScreen = result.matches;
@@ -279,6 +289,20 @@ struct Index {
     return false;
   }
 
+  /** 手机横屏的短窗口：宽度已够双栏但高度不足时，侧边导航比底部 Tab 更能保留正文空间。 */
+  private isCompactLandscape(): boolean {
+    return this.windowWidthVp >= COMPACT_LANDSCAPE_MIN_WIDTH &&
+      this.windowWidthVp < WIDE_SCREEN_MIN_WIDTH &&
+      this.windowHeightVp > 0 &&
+      this.windowHeightVp <= COMPACT_LANDSCAPE_MAX_HEIGHT &&
+      this.windowWidthVp > this.windowHeightVp;
+  }
+
+  /** 宽屏 breakpoint 与手机矮横屏共用同一套侧边导航实现。 */
+  private useSideNavigation(): boolean {
+    return this.isWideScreen || this.isCompactLandscape();
+  }
+
   build() {
     // 语言切换后翻转 if/else 分支销毁重建整棵视图树，
     // 保证底栏标签、页面文案及物化字符串全部切到新语言（无残留、无需重启应用）
@@ -289,11 +313,11 @@ struct Index {
     }
   }
 
-  /** 主内容三种形态：三栏侧边导航 / HdsTabs 悬浮胶囊 / 标准 Tabs 降级。 */
+  /** 主内容三种形态：侧边导航 / HdsTabs 悬浮胶囊 / 标准 Tabs 降级。 */
   @Builder
   private mainContent() {
-    if (this.isWideScreen) {
-      // ─── 宽屏（≥600vp）：侧边导航 + 内容区分栏 ───
+    if (this.useSideNavigation()) {
+      // ─── 宽屏或手机矮横屏：侧边导航 + 内容区分栏 ───
       this.wideScreenLayout();
     } else if (shouldUseSystemMaterialPath(this.immersiveLightEnabled)) {
       // ─── API 26+: HdsTabs 悬浮胶囊 + systemMaterialEffect 沉浸光感 ───

@@ -88,6 +88,9 @@ import {
 
 const TAG: string = 'NotifyView';
 
+// 底部 Tabs 与侧边导航互切会销毁并重建 NotifyView；模块级快照不依赖 AppStorage 对象传输。
+let detailSnapshotForNavigationRebuild: NotifyMessage | null = null;
+
 // 一多：窗口宽度 ≥750vp（双栏/三栏形态）时，通知详情以右侧面板内嵌呈现；
 // 窄屏（<750vp）保持半模态 Sheet 形态。
 // 折叠屏展开态宽度可能 <750vp，命中 FOLD_STATUS_EXPANDED 时同样进入内嵌双栏，
@@ -200,8 +203,8 @@ export struct NotifyView {
   @State refreshing: boolean = false;
   @State hasClientToken: boolean = false;
   // 点击查看的消息详情（窄屏为底部半模态面板，≥750vp 双栏/三栏形态为右侧内嵌面板）
-  @State showDetail: boolean = false;
-  @State selectedMessage: NotifyMessage | null = null;
+  @State @Watch('publishDetailSnapshot') showDetail: boolean = false;
+  @State @Watch('publishDetailSnapshot') selectedMessage: NotifyMessage | null = null;
   // 一多：窗口 ≥750vp 时详情内嵌右侧面板，不再弹出半模态 Sheet
   @State detailInlineMode: boolean = false;
   // 窗口宽度媒体查询命中（≥750vp）
@@ -402,7 +405,45 @@ export struct NotifyView {
   private fixEncryptionController: CustomDialogController | null = null;
   private fixRenameController: CustomDialogController | null = null;
 
+  // 跨导航形态恢复详情时延迟到首帧后再置 true，确保 bindSheet 能感知 false→true 变化。
+  private restoreDetailTimer: number = -1;
+
+  /** 详情开合实时同步到模块级快照，避免新旧实例销毁/创建顺序影响旋转交接。 */
+  private publishDetailSnapshot(): void {
+    detailSnapshotForNavigationRebuild = this.showDetail ? this.selectedMessage : null;
+  }
+
+  /** 底部 Tabs 与侧边导航互切会销毁 NotifyView；销毁前再补一次当前详情快照。 */
+  private preserveDetailForNavigationRebuild(): void {
+    if (this.restoreDetailTimer >= 0 && this.selectedMessage !== null) {
+      detailSnapshotForNavigationRebuild = this.selectedMessage;
+      return;
+    }
+    this.publishDetailSnapshot();
+  }
+
+  /** 只消费一次详情快照；用户已关闭或详情删除后的销毁不会恢复旧内容。 */
+  private restoreDetailAfterNavigationRebuild(): void {
+    const pendingDetail: NotifyMessage | null = detailSnapshotForNavigationRebuild;
+    if (pendingDetail === null) {
+      return;
+    }
+    this.detailPresentationGeneration++;
+    this.selectedMessage = pendingDetail;
+    this.restoreDetailTimer = setTimeout(() => {
+      this.restoreDetailTimer = -1;
+      if (this.selectedMessage === null || notifyIdentity(this.selectedMessage) !== notifyIdentity(pendingDetail)) {
+        return;
+      }
+      this.showDetail = true;
+      setTimeout(() => {
+        this.detailScroller.scrollEdge(Edge.Top);
+      }, 50);
+    }, 0);
+  }
+
   aboutToAppear() {
+    this.restoreDetailAfterNavigationRebuild();
     // 一多：≥750vp（双栏/三栏形态）时详情切换为右侧内嵌面板，窄屏保持半模态 Sheet
     this.detailInlineListener = this.getUIContext().getMediaQuery().matchMediaSync(DETAIL_INLINE_MEDIA_QUERY);
     this.detailInlineWidthMatched = this.detailInlineListener.matches;
@@ -464,6 +505,11 @@ export struct NotifyView {
   }
 
   aboutToDisappear() {
+    this.preserveDetailForNavigationRebuild();
+    if (this.restoreDetailTimer >= 0) {
+      clearTimeout(this.restoreDetailTimer);
+      this.restoreDetailTimer = -1;
+    }
     this.detailInlineListener?.off('change');
     display.off('foldStatusChange', this.foldStatusCallback);
     this.holdingHandViewMounted = false;
