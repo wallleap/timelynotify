@@ -188,7 +188,7 @@ struct Index {
       }
       .width(96)
       .height('100%')
-      .padding({ left: 12, right: 12, bottom: 16 + this.navBarHeight })
+      .padding({ left: 12 + this.cutoutLeftVp, right: 12, bottom: 16 + this.navBarHeight })
       .justifyContent(FlexAlign.End)
       .backgroundColor($r('app.color.color_bg_navigation'))
 
@@ -205,8 +205,8 @@ struct Index {
       }
       .layoutWeight(1)
       .height('100%')
+      .padding({ right: this.cutoutRightVp })
     }
-    .padding(this.horizontalCutoutPadding())
     .width('100%')
     .height('100%')
   }
@@ -372,6 +372,7 @@ struct Index {
       .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
+      .backgroundColor($r('app.color.color_bg_page'))
     } else {
       // ─── API < 26: 标准 Tabs + 自定义顶栏（barBackgroundBlurStyle 降级）───
       Column() {
