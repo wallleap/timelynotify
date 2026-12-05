@@ -186,9 +186,14 @@ struct Index {
         this.sideNavItem(this.tabs[1], 1);
         this.sideNavItem(this.tabs[2], 2);
       }
-      .width(96)
+      // 挖孔占用侧栏宽度时同步加宽轨道，保留原有图标/文字内容宽度，避免只剩挤扁的窄胶囊。
+      .width(96 + (this.cutoutLeftVp > 0 ? this.cutoutLeftVp + 4 : 0))
       .height('100%')
-      .padding({ left: 12 + this.cutoutLeftVp, right: 12, bottom: 16 + this.navBarHeight })
+      .padding({
+        left: this.cutoutLeftVp + (this.cutoutLeftVp > 0 ? 16 : 12),
+        right: 12,
+        bottom: 16 + this.navBarHeight
+      })
       .justifyContent(FlexAlign.End)
       .backgroundColor($r('app.color.color_bg_navigation'))
 
