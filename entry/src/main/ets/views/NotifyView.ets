@@ -93,8 +93,8 @@ const TAG: string = 'NotifyView';
 // 折叠屏展开态宽度可能 <750vp，命中 FOLD_STATUS_EXPANDED 时同样进入内嵌双栏，
 // 且两栏等宽（详情面板占 50%），避免固定宽面板把列表挤得过窄。
 const DETAIL_INLINE_MEDIA_QUERY: string = '(min-width: 750vp)';
-// 内嵌详情面板固定宽度（vp），折叠屏展开态除外（等宽 50%）
-const DETAIL_INLINE_PANEL_WIDTH: number = 480;
+// 普通设备内嵌详情面板取实际内容区 45%，最多 480vp；折叠屏展开态除外（等宽 50%）
+const DETAIL_INLINE_PANEL_MAX_WIDTH: number = 480;
 
 // 失败服务器及其错误信息（用于点击 banner 精准弹修复弹窗）
 interface ServerErrorInfo {
@@ -1883,7 +1883,9 @@ export struct NotifyView {
       .width('100%')
       .layoutWeight(1)
     }
-    .width(this.foldExpanded ? '50%' : DETAIL_INLINE_PANEL_WIDTH)
+    // 45% 以面板父级实际内容区为基准；maxWidth 只限制普通分栏，折叠展开仍保留对半布局。
+    .width(this.foldExpanded ? '50%' : '45%')
+    .constraintSize({ maxWidth: this.foldExpanded ? '100%' : DETAIL_INLINE_PANEL_MAX_WIDTH })
     .height('100%')
     .backgroundColor($r('app.color.color_bg_page'))
     .border({ width: { left: 1 }, color: { left: $r('app.color.color_border_subtle') } });

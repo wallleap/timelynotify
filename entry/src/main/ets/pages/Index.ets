@@ -302,10 +302,11 @@ struct Index {
           this.tabsContent(FLOATING_TAB_BAR_HEIGHT +
             (this.navBarHeight > 0 ? this.navBarHeight : FLOATING_TAB_BAR_DEFAULT_MARGIN));
         }
-        // 语言切换整树重建后恢复用户所在 Tab（HdsTabs 不接受 index 初始值，重建默认回第一项）
+        // 语言或 1440vp 导航形态重建后恢复用户所在 Tab。HdsTabs 不接受 index 初始值，
+        // 新实例内部总是先落在第一项，因此不能仅凭 hdsSelectedIndex 与 currentIndex 相同就跳过恢复。
         .onAppear(() => {
-          if (this.hdsSelectedIndex !== this.currentIndex) {
-            this.hdsSelectedIndex = this.currentIndex;
+          this.hdsSelectedIndex = this.currentIndex;
+          if (this.currentIndex !== 0) {
             this.hdsController.changeIndex(this.currentIndex);
           }
         })

@@ -61,6 +61,8 @@ export struct NotifyContextMenu {
   private sourceWidth: number = 0;
   private overlayOriginX: number = 0;
   private overlayOriginY: number = 0;
+  // 首次测量只建立坐标基准；之后的尺寸变化代表旋转、分屏或窗口拖拽，需要关闭旧预览。
+  private overlayMeasured: boolean = false;
   private animationGeneration: number = 0;
   private animationFrame: number = -1;
   private menuDelay: number = -1;
@@ -129,10 +131,19 @@ export struct NotifyContextMenu {
       const width: number = Number(area.width);
       const height: number = Number(area.height);
       if (width <= 0 || height <= 0) return;
+      // 浮层已工作后尺寸变化说明原卡片坐标与菜单落点失效；先关闭本轮预览，
+      // 已点选的操作仍按原目标在退场后交付，未点选则仅退出预览。
+      const sizeChanged: boolean = this.overlayMeasured &&
+        (width !== this.overlayWidth || height !== this.overlayHeight);
       this.overlayWidth = width;
       this.overlayHeight = height;
       this.overlayOriginX = Number(area.globalPosition.x);
       this.overlayOriginY = Number(area.globalPosition.y);
+      this.overlayMeasured = true;
+      if (sizeChanged && this.menuShown) {
+        this.closeMenu();
+        return;
+      }
       this.queueEntrance();
     })
     .accessibilityLevel(this.antiPeepBlur ? 'no-hide-descendants' : 'auto');
@@ -268,6 +279,7 @@ export struct NotifyContextMenu {
     this.backdropProgress = 0;
     this.menuProgress = 0;
     this.previewHeight = 0;
+    this.overlayMeasured = false;
     this.pinned = { message: this.message, grouped: this.grouped, groupKey: this.groupKey, groupTotal: this.groupTotal };
     this.pendingAction = null;
     this.menuOpen = true;
@@ -290,6 +302,7 @@ export struct NotifyContextMenu {
     this.acceptingActions = false;
     this.pendingAction = null;
     this.pinned = null;
+    this.overlayMeasured = false;
     if (action === null || target === null) return;
     this.dispatchTimer = setTimeout(() => {
       this.dispatchTimer = -1;
@@ -382,6 +395,7 @@ export struct NotifyContextMenu {
     }
     this.stopAnimation();
     this.acceptingActions = false;
+    this.overlayMeasured = false;
     if (this.menuOpen) this.menuShown = false;
   }
 }
