@@ -1,6 +1,8 @@
 import {
   getDialogMaterial,
   IMMERSIVE_SELECT_MENU_MODIFIER,
+  KEY_CUTOUT_LEFT_VP,
+  KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
   shouldUseSystemMaterialPath,
@@ -35,6 +37,8 @@ struct PersonalizationSettings {
   @State scrollTop: number = -1;
   @StorageProp('statusBarHeight') statusBarHeight: number = 36;
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
+  @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
+  @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
   // 与 MineView 的主题图标选择器共用状态；值与 PreferencesUtil.KEY_COLOR_MODE 一致。
   @StorageLink('color_mode') colorModeKey: string = 'system';
   @State encryptedResendEnabled: boolean = false;
@@ -274,6 +278,11 @@ struct PersonalizationSettings {
     AppStorage.setOrCreate(KEY_ANTI_PEEP_PREVIEW_VISIBLE, false);
   }
 
+  /** 横屏左右挖孔只内收交互内容，页面背景仍铺满窗口。 */
+  private horizontalCutoutPadding(): Padding {
+    return { left: this.cutoutLeftVp, right: this.cutoutRightVp };
+  }
+
   build() {
     if (shouldUseSystemMaterialPath(this.immersiveLightEnabled)) {
       HdsNavigation() {
@@ -308,6 +317,7 @@ struct PersonalizationSettings {
       // 强制单栏 Stack：容器 ≥600vp 时 Auto 模式会切 Split（navBar 240vp + 空白内容区），平板必现异常
       .mode(NavigationMode.Stack)
       .bindToScrollable([this.scroller])
+      .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));
@@ -320,6 +330,7 @@ struct PersonalizationSettings {
         .width('100%')
         .layoutWeight(1);
       }
+      .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));

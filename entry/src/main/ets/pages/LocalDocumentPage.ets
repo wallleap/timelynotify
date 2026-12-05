@@ -17,7 +17,13 @@ import {
   LocalDocumentService,
   LocalDocumentTarget
 } from '../services/LocalDocumentService';
-import { KEY_IMMERSIVE_LIGHT_ENABLED, resolveBlurStyle, shouldUseSystemMaterialPath } from '../utils/ImmersiveUtil';
+import {
+  KEY_CUTOUT_LEFT_VP,
+  KEY_CUTOUT_RIGHT_VP,
+  KEY_IMMERSIVE_LIGHT_ENABLED,
+  resolveBlurStyle,
+  shouldUseSystemMaterialPath
+} from '../utils/ImmersiveUtil';
 
 const TAG: string = 'LocalDocPage';
 
@@ -34,6 +40,8 @@ struct LocalDocumentPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 36;
   @StorageProp('navBarHeight') navBarHeight: number = 24;
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
+  @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
+  @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
   @State pageTitle: string = '';
   @State loading: boolean = true;
   @State loadFailed: boolean = false;
@@ -422,6 +430,11 @@ struct LocalDocumentPage {
     }
   }
 
+  /** 横屏左右挖孔只内收交互内容，文档背景仍铺满窗口。 */
+  private horizontalCutoutPadding(): Padding {
+    return { left: this.cutoutLeftVp, right: this.cutoutRightVp };
+  }
+
   build() {
     if (shouldUseSystemMaterialPath(this.immersiveLightEnabled)) {
       HdsNavigation() {
@@ -463,12 +476,15 @@ struct LocalDocumentPage {
       .mode(NavigationMode.Stack)
       // 原生 Scroll 保留导航绑定，但不启用默认滚动背景；标题显隐由 onDidScroll 单独控制。
       .bindToScrollable([this.scroller])
+      .padding(this.horizontalCutoutPadding())
       .width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
     } else {
       Stack({ alignContent: Alignment.Top }) {
         this.documentBody();
         this.fallbackTitleBar();
-      }.width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
+      }
+      .padding(this.horizontalCutoutPadding())
+      .width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
     }
   }
 }

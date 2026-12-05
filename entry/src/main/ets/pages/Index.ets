@@ -2,6 +2,8 @@ import { NotifyView } from '../views/NotifyView';
 import { MineView } from '../views/MineView';
 import { ServerView } from '../views/ServerView';
 import {
+  KEY_CUTOUT_LEFT_VP,
+  KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
   shouldUseSystemMaterialPath
@@ -43,6 +45,9 @@ interface TabItem {
 @Component
 struct Index {
   @StorageProp('navBarHeight') navBarHeight: number = 0;
+  // 横屏左右挖孔宽度由 EntryAbility 同步；普通设备为 0，不影响既有布局。
+  @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
+  @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
   // 主窗口尺寸由 EntryAbility 同步；矮横屏在 1440vp 前也切换侧边导航，避免底部 Tab 挤占正文。
   @StorageProp(KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 0;
   @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
@@ -201,6 +206,7 @@ struct Index {
       .layoutWeight(1)
       .height('100%')
     }
+    .padding(this.horizontalCutoutPadding())
     .width('100%')
     .height('100%')
   }
@@ -262,6 +268,11 @@ struct Index {
   /** 仅通知和服务 Tab 启用防窥；我的、设置及 SharePage 均排除。 */
   private updateAntiPeepScope(index: number): void {
     AntiPeepService.setPageActive(this.pageVisible && (index === 0 || index === 1));
+  }
+
+  /** 横屏根内容统一避开左右挖孔；背景仍延伸到屏边，只有交互内容内收。 */
+  private horizontalCutoutPadding(): Padding {
+    return { left: this.cutoutLeftVp, right: this.cutoutRightVp };
   }
 
   /** 宽屏侧边导航切换 Tab：先同步 hdsSelectedIndex，避免 @Watch 回调对未挂载的 HdsTabs 控制器调用 changeIndex。 */
@@ -358,6 +369,7 @@ struct Index {
           NotifySyncService.getInstance().setTabIndex(index);
         })
       }
+      .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
     } else {
@@ -380,6 +392,7 @@ struct Index {
           NotifySyncService.getInstance().setTabIndex(index);
         })
       }
+      .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_navigation'))

@@ -14,6 +14,8 @@ import { LanguageService } from '../services/LanguageService';
 import { NotifyClickSettingsService } from '../services/NotifyClickSettingsService';
 import {
   ensureImmersiveMaterial,
+  KEY_CUTOUT_LEFT_VP,
+  KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   KEY_NAV_BAR_HEIGHT,
   KEY_STATUS_BAR_HEIGHT
@@ -260,6 +262,8 @@ export default class EntryAbility extends UIAbility {
       // 回退默认布局：系统自动避让，页面侧避让量归零
       AppStorage.setOrCreate(KEY_STATUS_BAR_HEIGHT, 0);
       AppStorage.setOrCreate(KEY_NAV_BAR_HEIGHT, 0);
+      AppStorage.setOrCreate(KEY_CUTOUT_LEFT_VP, 0);
+      AppStorage.setOrCreate(KEY_CUTOUT_RIGHT_VP, 0);
     });
   }
 
@@ -373,12 +377,20 @@ export default class EntryAbility extends UIAbility {
       // 底部：手势指示条避让区
       const indicator: window.AvoidArea =
         this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+      // 横屏左右：摄像头挖孔避让区。部分设备同时把侧边宽度反映在系统避让区，取两者较大值。
+      const cutout: window.AvoidArea =
+        this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
       const topVp: number = sysArea.topRect.height / density;
       const bottomVp: number = indicator.bottomRect.height / density;
+      const cutoutLeftVp: number = Math.max(sysArea.leftRect.width, cutout.leftRect.width) / density;
+      const cutoutRightVp: number = Math.max(sysArea.rightRect.width, cutout.rightRect.width) / density;
       AppStorage.setOrCreate(KEY_STATUS_BAR_HEIGHT, topVp);
       AppStorage.setOrCreate(KEY_NAV_BAR_HEIGHT, bottomVp);
-      hilog.info(DOMAIN, TAG, '安全区高度：状态栏=%{public}s vp 导航条=%{public}s vp',
-        String(topVp), String(bottomVp));
+      AppStorage.setOrCreate(KEY_CUTOUT_LEFT_VP, cutoutLeftVp);
+      AppStorage.setOrCreate(KEY_CUTOUT_RIGHT_VP, cutoutRightVp);
+      hilog.info(DOMAIN, TAG,
+        '安全区：状态栏=%{public}s vp 导航条=%{public}s vp 左挖孔=%{public}s vp 右挖孔=%{public}s vp',
+        String(topVp), String(bottomVp), String(cutoutLeftVp), String(cutoutRightVp));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       hilog.warn(DOMAIN, TAG, '获取避让区高度失败：%{public}s', msg);

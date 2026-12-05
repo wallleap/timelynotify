@@ -37,6 +37,12 @@ export const KEY_STATUS_BAR_HEIGHT: string = 'statusBarHeight';
 /** AppStorage 键：底部导航条高度（vp） */
 export const KEY_NAV_BAR_HEIGHT: string = 'navBarHeight';
 
+/** AppStorage 键：横屏左侧挖孔避让宽度（vp），无人像/挖孔时为 0。 */
+export const KEY_CUTOUT_LEFT_VP: string = 'cutoutLeftVp';
+
+/** AppStorage 键：横屏右侧挖孔避让宽度（vp），无人像/挖孔时为 0。 */
+export const KEY_CUTOUT_RIGHT_VP: string = 'cutoutRightVp';
+
 /**
  * AppStorage 键：uiMaterial 模块已加载、材质实例已预创建。
  * 仅表示实例可用；设备支持程度由系统处理，不参与组件分支判断。
