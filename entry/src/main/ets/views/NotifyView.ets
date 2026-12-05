@@ -1844,6 +1844,7 @@ export struct NotifyView {
       allSelected: this.areAllVisibleMessagesSelected(),
       exporting: this.exportingSelected,
       navBarHeight: this.navBarHeight,
+      bottomInset: this.statusBottomInset,
       immersiveLightEnabled: this.immersiveLightEnabled,
       onCancel: () => this.exitEditMode(),
       onToggleAll: () => this.toggleAllSelection(),
@@ -1946,7 +1947,7 @@ export struct NotifyView {
     }, this.immersiveLightEnabled, this.immersiveMaterialLoaded);
   }
 
-  /** MODAL 标题栏绑定正文 List，跟随列表滚动呈现渐变模糊。 */
+  /** 详情标题栏绑定正文 List，跟随列表滚动呈现渐变模糊。 */
   @Builder
   detailBuilder() {
     HdsNavigation() {
@@ -1957,7 +1958,8 @@ export struct NotifyView {
       this.showDetail = false;
     }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)))
     .hideBackButton(true)
-    .titleMode(HdsNavigationTitleMode.MODAL)
+    // Sheet 使用 MODAL；内嵌详情是并列窗格，改用 MINI 与首页一级标题保持同一高度和基线。
+    .titleMode(this.detailInlineMode ? HdsNavigationTitleMode.MINI : HdsNavigationTitleMode.MODAL)
     .mode(NavigationMode.Stack)
     .bindToScrollable([this.detailScroller])
     .width('100%')

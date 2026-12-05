@@ -214,7 +214,7 @@ export function withSheetAppearance(options: SheetOptions, enabled: boolean, loa
   return options;
 }
 
-/** MODAL 标题及关闭按钮随实际正文 Scroller 启用渐变模糊。 */
+/** Sheet/内嵌详情标题及关闭按钮随实际正文 Scroller 启用渐变模糊。 */
 export function getSheetTitleBar(
   title: ResourceStr, close: () => void, immersive: boolean, subtitle?: ResourceStr
 ): HdsNavigationTitleBarOptions {

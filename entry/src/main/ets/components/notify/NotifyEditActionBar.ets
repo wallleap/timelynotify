@@ -8,11 +8,20 @@ export struct NotifyEditActionBar {
   @Prop allSelected: boolean = false;
   @Prop exporting: boolean = false;
   @Prop navBarHeight: number = 0;
+  // 底部导航或侧边导航形态下首页传入的底部遮挡；等于手势条高度时表示没有底部 Tab。
+  @Prop bottomInset: number = 0;
   @Prop immersiveLightEnabled: boolean = true;
   onCancel: () => void = () => {};
   onToggleAll: () => void = () => {};
   onExport: () => void = () => {};
   onDelete: () => void = () => {};
+
+  private actionBarBottomPadding(): number {
+    if (this.bottomInset <= this.navBarHeight) {
+      return this.navBarHeight + 12;
+    }
+    return shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? this.navBarHeight + 72 : this.navBarHeight + 64;
+  }
 
   build() {
     Row() {
@@ -31,7 +40,7 @@ export struct NotifyEditActionBar {
         .onClick(() => this.onDelete());
     }
     .width('100%').padding({ left: 16, right: 16, top: 12,
-      bottom: shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? this.navBarHeight + 72 : this.navBarHeight + 64 })
+      bottom: this.actionBarBottomPadding() })
     .backgroundBlurStyle(resolveBlurStyle('bar')!).backgroundColor($r('app.color.color_bg_glass'));
   }
 }
