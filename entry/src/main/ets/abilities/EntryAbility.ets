@@ -14,12 +14,22 @@ import { LanguageService } from '../services/LanguageService';
 import { NotifyClickSettingsService } from '../services/NotifyClickSettingsService';
 import {
   ensureImmersiveMaterial,
+  KEY_CUTOUT_LEFT_VP,
+  KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   KEY_NAV_BAR_HEIGHT,
   KEY_STATUS_BAR_HEIGHT
 } from '../utils/ImmersiveUtil';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
-import { DOMAIN, KEY_HOME_TAB_INDEX, KEY_NOTIFY_OPEN_REQUEST, KEY_NOTIFY_REFRESH_SIGNAL } from '../common/Constant';
+import {
+  DOMAIN,
+  KEY_HOME_TAB_INDEX,
+  KEY_KEYBOARD_HEIGHT_VP,
+  KEY_NOTIFY_OPEN_REQUEST,
+  KEY_NOTIFY_REFRESH_SIGNAL,
+  KEY_WINDOW_HEIGHT_VP,
+  KEY_WINDOW_WIDTH_VP
+} from '../common/Constant';
 
 const TAG: string = 'EntryAbility';
 
@@ -28,6 +38,26 @@ export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
   // 沉浸式布局是否开启成功；失败（如自由窗口场景）时保持默认布局，页面不做额外避让
   private immersiveEnabled: boolean = false;
+  // 旋转、分屏和折叠变化时系统逐个类型推送避让区；任一相关类型变化后重新读取完整状态栏/手势条高度。
+  private avoidAreaChangeCallback: (options: window.AvoidAreaOptions) => void =
+    (options: window.AvoidAreaOptions): void => {
+      if (!this.immersiveEnabled) {
+        return;
+      }
+      if (options.type === window.AvoidAreaType.TYPE_SYSTEM ||
+        options.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR ||
+        options.type === window.AvoidAreaType.TYPE_CUTOUT) {
+        this.refreshSafeAreaStorage();
+      }
+    };
+  // 键盘高度按主窗口全局同步；居中表单只在键盘真正弹出时压缩，不依赖横竖屏媒体查询。
+  private keyboardHeightChangeCallback: (height: number) => void = (height: number): void => {
+    AppStorage.setOrCreate(KEY_KEYBOARD_HEIGHT_VP, this.pxToVp(height));
+  };
+  // 旋转、分屏和自由窗口拖拽都会改变窗口实际尺寸；表单高度必须使用窗口尺寸而非整屏尺寸。
+  private windowSizeChangeCallback: (size: window.Size) => void = (size: window.Size): void => {
+    this.writeWindowSizeVp(size.width, size.height);
+  };
   // 冷启动读偏好时也可能收到下一条点击；只交付最新 Want 的跳转结果。
   private pushClickSequence: number = 0;
 
@@ -65,6 +95,7 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     this.pushClickSequence++;
+    this.unregisterAvoidAreaChange();
     NotifySyncService.getInstance().pause();
     hilog.info(DOMAIN, TAG, 'Ability onDestroy');
   }
@@ -95,6 +126,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    this.unregisterAvoidAreaChange();
+    this.mainWindow = null;
+    this.immersiveEnabled = false;
     hilog.info(DOMAIN, TAG, 'Ability onWindowStageDestroy');
   }
 
@@ -211,12 +245,16 @@ export default class EntryAbility extends UIAbility {
       return;
     }
     this.mainWindow = win;
+    // 窗口尺寸与键盘状态和沉浸布局是否成功无关；先写入初始值并监听后续变化。
+    AppStorage.setOrCreate(KEY_KEYBOARD_HEIGHT_VP, 0);
+    this.refreshWindowSizeStorage(win);
+    this.registerWindowEvents(win);
     win.setWindowLayoutFullScreen(true).then(() => {
       this.immersiveEnabled = true;
       hilog.info(DOMAIN, TAG, '沉浸式布局已开启');
       // 状态栏透明背景 + 文字颜色跟随当前深浅色
       this.refreshSystemBarStyle();
-      // 计算状态栏/导航条高度写入 AppStorage，供页面 @StorageProp 读取避让
+      // 先读取初始避让区；后续由已注册的窗口事件在旋转、分屏、折叠时更新。
       this.refreshSafeAreaStorage();
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG, '沉浸式布局开启失败 code=%{public}d msg=%{public}s，回退默认布局',
@@ -224,7 +262,83 @@ export default class EntryAbility extends UIAbility {
       // 回退默认布局：系统自动避让，页面侧避让量归零
       AppStorage.setOrCreate(KEY_STATUS_BAR_HEIGHT, 0);
       AppStorage.setOrCreate(KEY_NAV_BAR_HEIGHT, 0);
+      AppStorage.setOrCreate(KEY_CUTOUT_LEFT_VP, 0);
+      AppStorage.setOrCreate(KEY_CUTOUT_RIGHT_VP, 0);
     });
+  }
+
+  /** 注册主窗口避让区、尺寸和键盘监听；单项失败不影响其余事件继续注册。 */
+  private registerWindowEvents(win: window.Window): void {
+    try {
+      win.on('avoidAreaChange', this.avoidAreaChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注册避让区监听失败：%{public}s', msg);
+    }
+    try {
+      win.on('windowSizeChange', this.windowSizeChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注册窗口尺寸监听失败：%{public}s', msg);
+    }
+    try {
+      win.on('keyboardHeightChange', this.keyboardHeightChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注册键盘高度监听失败：%{public}s', msg);
+    }
+  }
+
+  /** 窗口销毁或 Ability 销毁时注销监听，避免向已销毁窗口交付回调。 */
+  private unregisterAvoidAreaChange(): void {
+    if (!this.mainWindow) {
+      return;
+    }
+    try {
+      this.mainWindow.off('avoidAreaChange', this.avoidAreaChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注销避让区监听失败：%{public}s', msg);
+    }
+    try {
+      this.mainWindow.off('windowSizeChange', this.windowSizeChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注销窗口尺寸监听失败：%{public}s', msg);
+    }
+    try {
+      this.mainWindow.off('keyboardHeightChange', this.keyboardHeightChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注销键盘高度监听失败：%{public}s', msg);
+    }
+  }
+
+  /** 读取主窗口实际尺寸并写入 AppStorage；智慧多窗下不能使用整屏尺寸替代。 */
+  private refreshWindowSizeStorage(win: window.Window): void {
+    try {
+      const rect = win.getWindowProperties().windowRect;
+      this.writeWindowSizeVp(rect.width, rect.height);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '读取主窗口尺寸失败：%{public}s', msg);
+    }
+  }
+
+  /** 窗口事件统一按当前密度换算为 vp，UI 侧直接使用响应式值。 */
+  private writeWindowSizeVp(widthPx: number, heightPx: number): void {
+    AppStorage.setOrCreate(KEY_WINDOW_WIDTH_VP, this.pxToVp(widthPx));
+    AppStorage.setOrCreate(KEY_WINDOW_HEIGHT_VP, this.pxToVp(heightPx));
+  }
+
+  /** 当前密度不可用时按 1 处理，避免初始化异常把尺寸写成 NaN。 */
+  private pxToVp(px: number): number {
+    try {
+      const density: number = display.getDefaultDisplaySync().densityPixels;
+      return density > 0 ? px / density : px;
+    } catch (_err) {
+      return px;
+    }
   }
 
   /** 按当前深浅色模式设置状态栏样式：背景透明，文字颜色黑/白自适应 */
@@ -249,6 +363,16 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /** 左侧避让宽度按官方口径取矩形右边界；无左侧矩形时归零。 */
+  private avoidAreaLeftPx(area: window.AvoidArea): number {
+    return area.leftRect.width > 0 ? area.leftRect.left + area.leftRect.width : 0;
+  }
+
+  /** 右侧避让宽度必须按窗口右边界反推；rightRect.width 本身不是到屏幕边缘的避让宽度。 */
+  private avoidAreaRightPx(area: window.AvoidArea, windowWidthPx: number): number {
+    return area.rightRect.width > 0 ? Math.max(0, windowWidthPx - area.rightRect.left) : 0;
+  }
+
   /** 计算状态栏/导航条避让高度（px → vp）写入 AppStorage，页面通过 @StorageProp 读取 */
   private refreshSafeAreaStorage(): void {
     if (!this.mainWindow) {
@@ -263,12 +387,23 @@ export default class EntryAbility extends UIAbility {
       // 底部：手势指示条避让区
       const indicator: window.AvoidArea =
         this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+      // 横屏左右：摄像头挖孔避让区。部分设备同时把侧边宽度反映在系统避让区，取两者较大值。
+      const cutout: window.AvoidArea =
+        this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+      const windowWidthPx: number = this.mainWindow.getWindowProperties().windowRect.width;
       const topVp: number = sysArea.topRect.height / density;
       const bottomVp: number = indicator.bottomRect.height / density;
+      const cutoutLeftVp: number =
+        Math.max(this.avoidAreaLeftPx(sysArea), this.avoidAreaLeftPx(cutout)) / density;
+      const cutoutRightVp: number =
+        Math.max(this.avoidAreaRightPx(sysArea, windowWidthPx), this.avoidAreaRightPx(cutout, windowWidthPx)) / density;
       AppStorage.setOrCreate(KEY_STATUS_BAR_HEIGHT, topVp);
       AppStorage.setOrCreate(KEY_NAV_BAR_HEIGHT, bottomVp);
-      hilog.info(DOMAIN, TAG, '安全区高度：状态栏=%{public}s vp 导航条=%{public}s vp',
-        String(topVp), String(bottomVp));
+      AppStorage.setOrCreate(KEY_CUTOUT_LEFT_VP, cutoutLeftVp);
+      AppStorage.setOrCreate(KEY_CUTOUT_RIGHT_VP, cutoutRightVp);
+      hilog.info(DOMAIN, TAG,
+        '安全区：状态栏=%{public}s vp 导航条=%{public}s vp 左挖孔=%{public}s vp 右挖孔=%{public}s vp',
+        String(topVp), String(bottomVp), String(cutoutLeftVp), String(cutoutRightVp));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       hilog.warn(DOMAIN, TAG, '获取避让区高度失败：%{public}s', msg);

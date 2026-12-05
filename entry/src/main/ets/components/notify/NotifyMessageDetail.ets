@@ -81,12 +81,15 @@ export struct NotifyMessageDetail {
   private markdownSelecting: boolean = false;
   private detailMounted: boolean = false;
   private actionScrollDistance: number = 0;
-  // 与页面共用实测导航条高度，让滚动末尾的卡片避开底部手势区域。
-  @StorageProp('navBarHeight') navBarHeight: number = 0;
   @Prop @Watch('resetTextSelection') message: NotifyMessage | null = null;
   @Prop useImmersiveMaterial: boolean = false;
   // Sheet 由原生容器绘制外壳，正文列表保持透明。
   @Prop inSheet: boolean = false;
+  // 详情底部实际被遮挡的高度；内嵌分栏需包含重叠导航栏，Sheet 只需避让系统手势区。
+  @Prop contentBottomInset: number = 0;
+  // 手机矮横屏垂直空间紧张，固定按钮在手势指示条上方只保留紧凑间距。
+  @Prop compactLandscape: boolean = false;
+  @Prop clipToBounds: boolean = false;
   // 滚动控制器由页面持有并传入，供 Sheet 内 HdsNavigation.bindToScrollable 绑定标题栏动态模糊。
   detailScroller: Scroller = new Scroller();
   // 标题、副标题、正文及每条收件箱文字各自绑定控制器，返回只清理当前有效选择。
@@ -615,6 +618,10 @@ export struct NotifyMessageDetail {
     }
   }
 
+  private bottomEdgeSpacing(): number {
+    return this.compactLandscape ? 4 : DETAIL_EDGE_SPACING;
+  }
+
   /** Sheet 底部固定操作区：删除保持普通按钮外观，复制全文使用品牌色主按钮。 */
   @Builder
   private bottomActions() {
@@ -644,7 +651,7 @@ export struct NotifyMessageDetail {
     .accessibilityLevel(this.antiPeepBlur ? 'no-hide-descendants' : 'auto')
     .constraintSize({ maxWidth: DETAIL_ACTION_MAX_WIDTH })
     .padding({ left: DETAIL_EDGE_SPACING, right: DETAIL_EDGE_SPACING,
-      bottom: this.navBarHeight + DETAIL_EDGE_SPACING })
+      bottom: this.contentBottomInset + this.bottomEdgeSpacing() })
     .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 24 }))
       .animation({ duration: 220, curve: Curve.EaseOut }));
   }
@@ -762,12 +769,12 @@ export struct NotifyMessageDetail {
         }
         // 长通知滚到末尾时，提示和卡片都能完整露出固定按钮上方。
         .width('100%').padding({ left: DETAIL_EDGE_SPACING, right: DETAIL_EDGE_SPACING, top: 10,
-          bottom: DETAIL_BOTTOM_SPACING + this.navBarHeight + DETAIL_DELETE_BUTTON_HEIGHT + DETAIL_EDGE_SPACING });
+          bottom: DETAIL_BOTTOM_SPACING + this.contentBottomInset + DETAIL_DELETE_BUTTON_HEIGHT + this.bottomEdgeSpacing() });
       }
       // 原生 Sheet 外壳与内嵌模式分别绘制各自的背景。
       .width('100%').height('100%')
-      // 不裁剪超出 List 边界的内容，使卡片上滚时穿入 MODAL 标题栏下方，供其动态模糊取色。
-      .clip(false)
+      // 材质标题栏不裁剪正文以便滚动取色；普通紧凑标题栏由调用方要求裁切在内容区内。
+      .clip(this.clipToBounds)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).scrollBar(BarState.Off)
       .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
         this.handleDetailScroll(scrollOffset, scrollState);

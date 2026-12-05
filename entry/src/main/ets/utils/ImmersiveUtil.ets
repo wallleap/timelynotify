@@ -22,7 +22,8 @@ import {
   HdsNavigationTitleBarOptions,
   HdsNavigationTitleBarStyle,
   IconStyleMode,
-  ScrollEffectType
+  ScrollEffectType,
+  TitleSize
 } from '@kit.UIDesignKit';
 // 仅类型导入（import type）：编译期擦除，运行时不会加载 uiMaterial 模块
 import type uiMaterial from '@ohos.arkui.uiMaterial';
@@ -36,6 +37,55 @@ export const KEY_STATUS_BAR_HEIGHT: string = 'statusBarHeight';
 
 /** AppStorage 键：底部导航条高度（vp） */
 export const KEY_NAV_BAR_HEIGHT: string = 'navBarHeight';
+
+/** AppStorage 键：横屏左侧挖孔避让宽度（vp），无人像/挖孔时为 0。 */
+export const KEY_CUTOUT_LEFT_VP: string = 'cutoutLeftVp';
+
+/** AppStorage 键：横屏右侧挖孔避让宽度（vp），无人像/挖孔时为 0。 */
+export const KEY_CUTOUT_RIGHT_VP: string = 'cutoutRightVp';
+
+/** 底部 Tab 上沿与滚动内容、悬浮按钮之间保留的视觉间隔。 */
+const BOTTOM_TAB_CONTENT_GAP: number = 8;
+
+/** 侧边导航没有底部 Tab 时，内容底部保留与页面边缘一致的安全间距。 */
+const SIDE_NAV_BOTTOM_CONTENT_GAP: number = 16;
+
+/** 手机矮横屏进入侧边导航的窗口宽度下限。 */
+const COMPACT_LANDSCAPE_MIN_WIDTH: number = 700;
+
+/** 手机矮横屏的高度上限；超过该高度仍按普通竖向空间处理。 */
+const COMPACT_LANDSCAPE_MAX_HEIGHT: number = 500;
+
+/** 矮横屏独立页面标题栏与圆角屏幕顶部之间保留的间距。 */
+const COMPACT_LANDSCAPE_PAGE_TOP_INSET: number = 12;
+
+/** 判断当前窗口是否属于手机矮横屏；宽屏断点由主页传入，独立页面使用默认 1440vp。 */
+export function isCompactLandscapeWindow(widthVp: number, heightVp: number, wideScreenMinWidth: number = 1440): boolean {
+  return widthVp >= COMPACT_LANDSCAPE_MIN_WIDTH && widthVp < wideScreenMinWidth &&
+    heightVp > 0 && heightVp <= COMPACT_LANDSCAPE_MAX_HEIGHT && widthVp > heightVp;
+}
+
+/** 独立路由页在矮横屏状态栏隐藏时保留顶部间距，避免标题栏贴近圆角屏幕边缘。 */
+export function getCompactLandscapePageTopInset(widthVp: number, heightVp: number, statusBarHeight: number): number {
+  return isCompactLandscapeWindow(widthVp, heightVp) && statusBarHeight === 0 ?
+    COMPACT_LANDSCAPE_PAGE_TOP_INSET : 0;
+}
+
+/** 横屏隐藏状态栏时，为仍贴近屏幕顶部的降级标题栏内容补充少量内部上间距。 */
+export function getHiddenStatusBarLandscapeTitleInset(widthVp: number, heightVp: number, statusBarHeight: number): number {
+  return widthVp > 0 && heightVp > 0 && widthVp > heightVp && statusBarHeight === 0 ? 4 : 0;
+}
+
+/**
+ * 计算滚动内容末尾和悬浮按钮的底部留白。
+ * bottomInset 是主页按实际导航形态传入的底部遮挡总高；不大于手势条高度时表示没有底部 Tab。
+ */
+export function getBottomContentClearance(bottomInset: number, navBarHeight: number): number {
+  if (bottomInset <= navBarHeight) {
+    return navBarHeight + SIDE_NAV_BOTTOM_CONTENT_GAP;
+  }
+  return bottomInset + BOTTOM_TAB_CONTENT_GAP;
+}
 
 /**
  * AppStorage 键：uiMaterial 模块已加载、材质实例已预创建。
@@ -208,7 +258,7 @@ export function withSheetAppearance(options: SheetOptions, enabled: boolean, loa
   return options;
 }
 
-/** MODAL 标题及关闭按钮随实际正文 Scroller 启用渐变模糊。 */
+/** Sheet/内嵌详情标题及关闭按钮随实际正文 Scroller 启用渐变模糊。 */
 export function getSheetTitleBar(
   title: ResourceStr, close: () => void, immersive: boolean, subtitle?: ResourceStr
 ): HdsNavigationTitleBarOptions {
@@ -226,7 +276,7 @@ export function getSheetTitleBar(
   return {
     enableComponentSafeArea: true,
     content: {
-      title: { mainTitle: title, subTitle: subtitle },
+      title: { mainTitle: title, subTitle: subtitle, mainTitleSize: TitleSize.TITLE_ML },
       divider: { showType: DividerShowType.OFF },
       menu: {
         value: [{

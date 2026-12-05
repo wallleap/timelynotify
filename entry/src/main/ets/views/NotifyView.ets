@@ -18,6 +18,7 @@ import { EncryptionConfig } from '../model/EncryptionConfig';
 import { EncryptionConfigService } from '../services/EncryptionConfigService';
 import { DeviceRegisterService } from '../services/DeviceRegisterService';
 import {
+  getBottomContentClearance,
   getDialogBackgroundOptions,
   getDialogMaterial,
   getSheetTitleBar,
@@ -88,13 +89,16 @@ import {
 
 const TAG: string = 'NotifyView';
 
+// 底部 Tabs 与侧边导航互切会销毁并重建 NotifyView；模块级快照不依赖 AppStorage 对象传输。
+let detailSnapshotForNavigationRebuild: NotifyMessage | null = null;
+
 // 一多：窗口宽度 ≥750vp（双栏/三栏形态）时，通知详情以右侧面板内嵌呈现；
 // 窄屏（<750vp）保持半模态 Sheet 形态。
 // 折叠屏展开态宽度可能 <750vp，命中 FOLD_STATUS_EXPANDED 时同样进入内嵌双栏，
 // 且两栏等宽（详情面板占 50%），避免固定宽面板把列表挤得过窄。
 const DETAIL_INLINE_MEDIA_QUERY: string = '(min-width: 750vp)';
-// 内嵌详情面板固定宽度（vp），折叠屏展开态除外（等宽 50%）
-const DETAIL_INLINE_PANEL_WIDTH: number = 480;
+// 普通设备内嵌详情面板取实际内容区 45%，最多 480vp；折叠屏展开态除外（等宽 50%）
+const DETAIL_INLINE_PANEL_MAX_WIDTH: number = 480;
 
 // 失败服务器及其错误信息（用于点击 banner 精准弹修复弹窗）
 interface ServerErrorInfo {
@@ -174,6 +178,8 @@ const SEARCH_BOTTOM_SMOOTH_RANGE: number = 5;
 export struct NotifyView {
   // 主页按底部或侧边导航形态传入状态视图的底部遮挡。
   @Prop statusBottomInset: number = 0;
+  // 手机矮横屏由主页按整块屏幕算出详情半宽；0 表示沿用普通分栏比例。
+  @Prop compactLandscapeDetailWidthVp: number = 0;
   @State title: string = '';
   // 智感握姿只控制操作区布局，首次或能力不可用时默认在右侧。
   @State holdingLeft: boolean = false;
@@ -200,8 +206,8 @@ export struct NotifyView {
   @State refreshing: boolean = false;
   @State hasClientToken: boolean = false;
   // 点击查看的消息详情（窄屏为底部半模态面板，≥750vp 双栏/三栏形态为右侧内嵌面板）
-  @State showDetail: boolean = false;
-  @State selectedMessage: NotifyMessage | null = null;
+  @State @Watch('publishDetailSnapshot') showDetail: boolean = false;
+  @State @Watch('publishDetailSnapshot') selectedMessage: NotifyMessage | null = null;
   // 一多：窗口 ≥750vp 时详情内嵌右侧面板，不再弹出半模态 Sheet
   @State detailInlineMode: boolean = false;
   // 窗口宽度媒体查询命中（≥750vp）
@@ -402,7 +408,50 @@ export struct NotifyView {
   private fixEncryptionController: CustomDialogController | null = null;
   private fixRenameController: CustomDialogController | null = null;
 
+  // 跨导航形态恢复详情时延迟到首帧后再置 true，确保 bindSheet 能感知 false→true 变化。
+  private restoreDetailTimer: number = -1;
+
+  /** 详情开合实时同步到模块级快照，避免新旧实例销毁/创建顺序影响旋转交接。 */
+  private publishDetailSnapshot(): void {
+    detailSnapshotForNavigationRebuild = this.showDetail ? this.selectedMessage : null;
+  }
+
+  /** 底部 Tabs 与侧边导航互切会销毁 NotifyView；销毁前再补一次当前详情快照。 */
+  private preserveDetailForNavigationRebuild(): void {
+    if (this.restoreDetailTimer >= 0 && this.selectedMessage !== null) {
+      detailSnapshotForNavigationRebuild = this.selectedMessage;
+      return;
+    }
+    this.publishDetailSnapshot();
+  }
+
+  /** 只消费一次详情快照；用户已关闭或详情删除后的销毁不会恢复旧内容。 */
+  private restoreDetailAfterNavigationRebuild(): void {
+    const pendingDetail: NotifyMessage | null = detailSnapshotForNavigationRebuild;
+    if (pendingDetail === null) {
+      return;
+    }
+    this.detailPresentationGeneration++;
+    this.selectedMessage = pendingDetail;
+    this.restoreDetailTimer = setTimeout(() => {
+      this.restoreDetailTimer = -1;
+      if (this.selectedMessage === null || notifyIdentity(this.selectedMessage) !== notifyIdentity(pendingDetail)) {
+        return;
+      }
+      this.showDetail = true;
+      setTimeout(() => {
+        this.detailScroller.scrollEdge(Edge.Top);
+      }, 50);
+    }, 0);
+  }
+
   aboutToAppear() {
+    // 手机矮横屏纵向空间紧张，搜索入口默认收成标题栏图标；转回竖屏重建后恢复完整入口。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapsed = true;
+      this.searchCollapseProgress = 1;
+    }
+    this.restoreDetailAfterNavigationRebuild();
     // 一多：≥750vp（双栏/三栏形态）时详情切换为右侧内嵌面板，窄屏保持半模态 Sheet
     this.detailInlineListener = this.getUIContext().getMediaQuery().matchMediaSync(DETAIL_INLINE_MEDIA_QUERY);
     this.detailInlineWidthMatched = this.detailInlineListener.matches;
@@ -464,6 +513,11 @@ export struct NotifyView {
   }
 
   aboutToDisappear() {
+    this.preserveDetailForNavigationRebuild();
+    if (this.restoreDetailTimer >= 0) {
+      clearTimeout(this.restoreDetailTimer);
+      this.restoreDetailTimer = -1;
+    }
     this.detailInlineListener?.off('change');
     display.off('foldStatusChange', this.foldStatusCallback);
     this.holdingHandViewMounted = false;
@@ -512,6 +566,14 @@ export struct NotifyView {
     this.detailInlineMode = this.detailInlineWidthMatched || this.foldExpanded;
   }
 
+  private useCompactSearchEntry(): boolean {
+    return this.compactLandscapeDetailWidthVp > 0;
+  }
+
+  private useCompactTitleActions(): boolean {
+    return this.useCompactSearchEntry() && this.detailInlineMode && this.showDetail;
+  }
+
   @Builder
   fallbackTitleBar() {
     NotifyTitleBar({
@@ -522,6 +584,7 @@ export struct NotifyView {
       // 临时滚动胶囊接管搜索入口时，不再同时显示标题栏右侧的搜索图标。
       searchCollapsed: this.searchCollapsed && !this.searchCollapseTransitionVisible &&
         !this.searchCompactTransitionVisible,
+      compactActions: this.useCompactTitleActions(),
       onOpenSettings: () => this.handleMoreClicked(),
       onToggleSelection: () => this.handleMultiSelectClicked(),
       onDelete: () => this.handleDeletePillClicked(),
@@ -550,7 +613,11 @@ export struct NotifyView {
         isEditing: this.isEditing,
         useHdsLayout: true,
         searchCollapsed: this.searchCollapsed,
-        onOpenSettings: () => this.handleMoreClicked()
+        compactActions: this.useCompactTitleActions(),
+        onOpenSettings: () => this.handleMoreClicked(),
+        onToggleSelection: () => this.handleMultiSelectClicked(),
+        onDelete: () => this.handleDeletePillClicked(),
+        onSearch: () => this.enterSearch()
       })
         .opacity((this.searchTransitionVisible ? 0 : this.searchCompactTransitionVisible ?
           1 - this.searchCompactTransitionProgress : 1) * this.handTitleOpacity)
@@ -846,6 +913,11 @@ export struct NotifyView {
     .zIndex(2);
   }
 
+  /** 列表末尾与悬浮按钮共用的底部留白，由主页传入的实际底部遮挡决定。 */
+  private contentBottomClearance(): number {
+    return getBottomContentClearance(this.statusBottomInset, this.navBarHeight);
+  }
+
   /** 分组模式下用独立平铺层承载搜索；底层分组 List 始终保留节点和滚动位置。 */
   @Builder
   private searchPreview() {
@@ -891,7 +963,7 @@ export struct NotifyView {
           }.onClick(() => this.loadMoreSearch());
         }
         ListItem() {
-          Row().width('100%').height(this.navBarHeight + 72);
+          Row().width('100%').height(this.contentBottomClearance());
         }
       }
       .width('100%')
@@ -1176,6 +1248,19 @@ export struct NotifyView {
     this.publishSearchBackState();
     // 收起状态从右侧图标原位展开，结束后再挂载输入框和键盘。
     if (this.searchCollapsed) {
+      // 矮横屏高度紧张，图标搜索直接切换为输入框，不播放横跨标题区的胶囊动画。
+      if (this.useCompactSearchEntry()) {
+        this.searchCollapseTransitionVisible = false;
+        this.searchCompactTransitionVisible = false;
+        this.searchCompactTransitionProgress = 1;
+        this.searchActive = true;
+        this.searchTransitioning = false;
+        this.publishSearchBackState();
+        this.finishSearchEntryPreview();
+        this.applyHoldingHandSide();
+        setTimeout(() => this.focusSearchInput(), 32);
+        return;
+      }
       this.prepareSearchCompactTransition(this.searchCollapseTransitionVisible);
       this.searchCompactTransitionProgress = 0;
       this.searchCollapseTransitionVisible = false;
@@ -1266,6 +1351,16 @@ export struct NotifyView {
     this.searchActive = false;
     // 从输入框反向收回右侧图标，保留进入搜索前的列表滚动位置。
     if (this.searchCollapsed) {
+      if (this.useCompactSearchEntry()) {
+        this.searchCollapseTransitionVisible = false;
+        this.searchCompactTransitionVisible = false;
+        this.searchCompactTransitionProgress = 0;
+        this.searchTransitioning = false;
+        this.publishSearchBackState();
+        this.applyHoldingHandSide();
+        this.finishSearchExpandAtTop();
+        return;
+      }
       this.searchTransitioning = true;
       this.searchCompactTransitionProgress = 1;
       this.searchCompactTransitionVisible = true;
@@ -1475,23 +1570,25 @@ export struct NotifyView {
     if (this.searchActive || this.searchTransitionVisible || this.searchCompactTransitionVisible) {
       return [];
     }
-    const items: HdsNavigationMenuItemOptions[] = [
-      {
-        content: {
-          label: this.isEditing ? $r('app.string.common_cancel') : $r('app.string.notify_multi_select'),
-          isEnabled: !this.handSwitching,
-          type: TextStyleMode.NORMAL,
-          action: (): void => this.handleMultiSelectClicked()
-        }
-      },
-      {
-        content: {
-          icon: $r('app.media.trash'),
-          isEnabled: !this.handSwitching,
-          action: (): void => this.handleDeletePillClicked()
-        }
+    const items: HdsNavigationMenuItemOptions[] = [];
+    if (this.useCompactTitleActions()) {
+      return items;
+    }
+    items.push({
+      content: {
+        label: this.isEditing ? $r('app.string.common_cancel') : $r('app.string.notify_multi_select'),
+        isEnabled: !this.handSwitching,
+        type: TextStyleMode.NORMAL,
+        action: (): void => this.handleMultiSelectClicked()
       }
-    ];
+    });
+    items.push({
+      content: {
+        icon: $r('app.media.trash'),
+        isEnabled: !this.handSwitching,
+        action: (): void => this.handleDeletePillClicked()
+      }
+    });
     if (this.searchCollapsed && !this.isEditing && !this.searchCollapseTransitionVisible) {
       items.push({ content: { icon: $r('app.media.search'), isEnabled: !this.handSwitching,
         action: (): void => this.enterSearch() } });
@@ -1499,10 +1596,13 @@ export struct NotifyView {
     return this.holdingLeft ? items.reverse() : items;
   }
 
-  /** 原生菜单图标 40vp、文字胶囊 64vp、项间隔 8vp；左侧通过端侧留白保持 16vp 边距。 */
+  /** 原生菜单图标 40vp、文字胶囊 64vp、项间隔 8vp；矮横屏详情改用自定义紧凑操作区。 */
   private getTitleMenuEndPadding(): LengthMetrics {
+    if (this.useCompactTitleActions()) {
+      return LengthMetrics.vp(16);
+    }
     const hasSearch: boolean = this.searchCollapsed && !this.isEditing && !this.searchCollapseTransitionVisible;
-    const menuWidth: number = 64 + 40 + 8 + (hasSearch ? 40 + 8 : 0);
+    const menuWidth: number = 64 + 40 + 8 + (hasSearch ? 48 : 0);
     return LengthMetrics.vp(16 + Math.max(0, this.searchViewportWidth - 32 - menuWidth) * this.handMenuProgress);
   }
 
@@ -1737,8 +1837,8 @@ export struct NotifyView {
       flatLoadingMore: this.flatLoadingMore,
       statusBarHeight: this.statusBarHeight,
       navBarHeight: this.navBarHeight,
+      bottomSpacerHeight: this.contentBottomClearance(),
       topInset: this.getListTopInset(),
-      immersiveLightEnabled: this.immersiveLightEnabled,
       listScroller: this.scroller,
       scrollToBottomSignal: this.scrollToBottomSignal,
       onListTopChange: (top: number) => {
@@ -1796,7 +1896,8 @@ export struct NotifyView {
       allSelected: this.areAllVisibleMessagesSelected(),
       exporting: this.exportingSelected,
       navBarHeight: this.navBarHeight,
-      immersiveLightEnabled: this.immersiveLightEnabled,
+      bottomInset: this.statusBottomInset,
+      compactLandscape: this.compactLandscapeDetailWidthVp > 0,
       onCancel: () => this.exitEditMode(),
       onToggleAll: () => this.toggleAllSelection(),
       onExport: () => this.handleExportSelected(),
@@ -1813,6 +1914,10 @@ export struct NotifyView {
         shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded) :
         hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded),
       inSheet: !this.detailInlineMode,
+      // 内嵌详情会被首页底部导航遮挡；Sheet 浮在导航上层，只避让系统手势区。
+      contentBottomInset: this.detailInlineMode ? this.statusBottomInset : this.navBarHeight,
+      compactLandscape: this.compactLandscapeDetailWidthVp > 0,
+      clipToBounds: this.useCompactFallbackDetailTitleBar(),
       detailScroller: this.detailScroller,
       selectionController: this.detailSelectionController,
       onOpenUrl: (url: string) => {
@@ -1852,38 +1957,87 @@ export struct NotifyView {
    * 一多双栏/三栏形态的内嵌详情面板：固定宽贴右侧，左边主内容靠左占剩余宽度。
    * 标题栏避让状态栏并承载标题与关闭按钮，正文与 Sheet 形态共用 detailContent。
    */
+  private inlineDetailPanelWidth(): Length {
+    if (this.foldExpanded) {
+      return '50%';
+    }
+    if (this.compactLandscapeDetailWidthVp > 0) {
+      return this.compactLandscapeDetailWidthVp;
+    }
+    return '45%';
+  }
+
+  private inlineDetailPanelMaxWidth(): Length {
+    return this.foldExpanded || this.compactLandscapeDetailWidthVp > 0 ? '100%' : DETAIL_INLINE_PANEL_MAX_WIDTH;
+  }
+
+  private useCompactFallbackDetailTitleBar(): boolean {
+    return this.detailInlineMode && this.compactLandscapeDetailWidthVp > 0 &&
+      !hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded);
+  }
+
+  private closeDetail(): void {
+    this.detailSelectionController.clearSelection();
+    this.showDetail = false;
+  }
+
   @Builder
-  inlineDetailPanel() {
+  compactFallbackDetailContent() {
     Column() {
-      // 面板标题栏：避让状态栏，标题 + 关闭按钮
       Row() {
         Text($r('app.string.notify_detail_title'))
-          .fontSize(20)
+          .fontSize(24)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.color_text_primary'))
+          .lineHeight(32)
+          .halfLeading(true)
+          .baselineOffset(-1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1);
-        SymbolGlyph($r('sys.symbol.xmark'))
-          .fontSize(18)
-          .fontColor([$r('app.color.color_text_secondary')])
-          .padding(10)
-          .onClick(() => {
-            this.detailSelectionController.clearSelection();
-            this.showDetail = false;
-          });
+        Row() {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(18)
+            .fontColor([$r('app.color.color_text_primary')]);
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(20)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor($r('app.color.color_bg_badge'))
+        .onClick(() => this.closeDetail());
       }
       .width('100%')
-      .height(this.statusBarHeight + 56)
-      .padding({ left: 20, right: 8 })
+      .padding({ left: 16, right: 16, top: 10, bottom: 8 })
       .alignItems(VerticalAlign.Center)
+      .backgroundColor($r('app.color.color_bg_surface_muted'));
 
-      // 详情正文：与 Sheet 形态共用同一内容构建
       Column() {
         this.detailContent();
       }
       .width('100%')
       .layoutWeight(1)
+      .clip(true);
     }
-    .width(this.foldExpanded ? '50%' : DETAIL_INLINE_PANEL_WIDTH)
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.color_bg_page'));
+  }
+
+  @Builder
+  inlineDetailPanel() {
+    Column() {
+      // 沉浸路径沿用 HDS 材质标题栏；矮横屏降级路径使用可控间距的紧凑标题栏。
+      if (this.useCompactFallbackDetailTitleBar()) {
+        this.compactFallbackDetailContent();
+      } else {
+        this.detailBuilder();
+      }
+    }
+    // 普通分栏取父级内容区 45%；手机矮横屏改按整块屏幕半宽，折叠展开仍保留父级对半布局。
+    .width(this.inlineDetailPanelWidth())
+    .constraintSize({ maxWidth: this.inlineDetailPanelMaxWidth() })
     .height('100%')
     .backgroundColor($r('app.color.color_bg_page'))
     .border({ width: { left: 1 }, color: { left: $r('app.color.color_border_subtle') } });
@@ -1905,17 +2059,18 @@ export struct NotifyView {
     }, this.immersiveLightEnabled, this.immersiveMaterialLoaded);
   }
 
-  /** MODAL 标题栏绑定正文 List，跟随列表滚动呈现渐变模糊。 */
+  /** 详情标题栏绑定正文 List，跟随列表滚动呈现渐变模糊。 */
   @Builder
   detailBuilder() {
     HdsNavigation() {
       this.detailContent();
     }
     .titleBar(getSheetTitleBar($r('app.string.notify_detail_title'), () => {
-      this.showDetail = false;
+      this.closeDetail();
     }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)))
     .hideBackButton(true)
-    .titleMode(HdsNavigationTitleMode.MODAL)
+    // Sheet 使用 MODAL；内嵌详情是并列窗格，改用 MINI 与首页一级标题保持同一高度和基线。
+    .titleMode(this.detailInlineMode ? HdsNavigationTitleMode.MINI : HdsNavigationTitleMode.MODAL)
     .mode(NavigationMode.Stack)
     .bindToScrollable([this.detailScroller])
     .width('100%')
@@ -2010,8 +2165,9 @@ export struct NotifyView {
     const titleInset: number = fallbackActiveSearch ? this.getFallbackActiveSearchInset(contentTop) :
       this.fallbackTitleBarBottom >= 0 && contentTop >= 0
       ? Math.max(0, this.fallbackTitleBarBottom - contentTop) : 0;
+    // 矮横屏搜索入口固定为标题栏图标且不会在回顶时恢复长条，不再为隐藏入口保留整行高度。
     const searchInset: number = fallbackActiveSearch || this.isEditing ||
-      shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? 0 :
+      shouldUseSystemMaterialPath(this.immersiveLightEnabled) || this.useCompactSearchEntry() ? 0 :
       SEARCH_BAR_GAP + SEARCH_BAR_HEIGHT + SEARCH_BAR_BOTTOM_GAP;
     if (this.serverErrorBanner.length === 0) {
       return titleInset + searchInset;
@@ -2483,7 +2639,7 @@ export struct NotifyView {
     .attributeModifier(IMMERSIVE_GROUP_TOGGLE_MODIFIER)
     // 分组切换固定在上方，与下方 44vp 的跳底按钮间隔 12vp；跳底隐藏时也不移动。
     .margin({ left: this.holdingLeft ? 16 : 0, right: this.holdingLeft ? 0 : 16,
-      bottom: this.navBarHeight + 72 + 44 + 12 })
+      bottom: this.contentBottomClearance() + 44 + 12 })
     .opacity(this.handOpacity)
     .translate({ x: (this.holdingLeft ? -64 : 64) * (1 - this.handOpacity) })
     .hitTestBehavior(this.handSwitching ? HitTestMode.None : HitTestMode.Default)
@@ -2530,7 +2686,7 @@ export struct NotifyView {
     .attributeModifier(IMMERSIVE_GROUP_TOGGLE_MODIFIER)
     // 普通与搜索列表均使用下方固定位置，不随分组按钮显隐而移动。
     .margin({ left: this.holdingLeft ? 16 : 0, right: this.holdingLeft ? 0 : 16,
-      bottom: this.navBarHeight + 72 })
+      bottom: this.contentBottomClearance() })
     .opacity(this.handOpacity)
     // 握姿换侧仍由 handOpacity 驱动横向退出/进入，与滚动显隐的纵向过渡独立。
     .translate({ x: (this.holdingLeft ? -64 : 64) * (1 - this.handOpacity) })
@@ -2724,6 +2880,12 @@ export struct NotifyView {
   private finishSearchExpandAtTop(): void {
     if (!this.searchCollapsed || this.searchActive || this.isEditing || this.searchTransitioning ||
       this.searchCollapseTransitioning) {
+      return;
+    }
+    // 矮横屏不因回到列表顶部恢复长搜索条，始终保持图标入口以保留正文高度。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapseProgress = 1;
+      this.searchCollapseTransitionVisible = false;
       return;
     }
     this.searchCollapseProgress = 0;

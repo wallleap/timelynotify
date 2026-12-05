@@ -2,7 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { hdsMaterial, HdsNavigation, HdsNavigationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
 import { EncryptionConfig } from '../model/EncryptionConfig';
 import { EncryptionConfigService, EncryptionConfigEditState, EncryptionKeyState } from '../services/EncryptionConfigService';
-import { DOMAIN } from '../common/Constant';
+import { DOMAIN, KEY_KEYBOARD_HEIGHT_VP, KEY_WINDOW_HEIGHT_VP } from '../common/Constant';
 import { getDialogBackgroundOptions, shouldUseSystemMaterialPath, withImmersiveMenuMaterial } from '../utils/ImmersiveUtil';
 import { DangerConfirmDialog } from './DangerConfirmDialog';
 import showToast from './showToast';
@@ -39,6 +39,9 @@ export struct DecryptionSettingsDialog {
   private active: boolean = false;
   @State private configLoaded: boolean = false;
   @State private saving: boolean = false;
+  // 主窗口尺寸和键盘高度由 EntryAbility 全局同步；短窗口弹键盘时压缩弹窗总高。
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
+  @StorageProp(KEY_KEYBOARD_HEIGHT_VP) keyboardHeightVp: number = 0;
   @State private keyState: EncryptionKeyState = EncryptionKeyState.BLOCKED;
   private recoverySnapshot: string = '';
   private originalAlgorithm: string = 'AES128';
@@ -75,6 +78,22 @@ export struct DecryptionSettingsDialog {
     } catch (_err) {
       hilog.warn(DOMAIN, TAG, '读取解密配置失败');
     }
+  }
+
+  /** 键盘弹出且窗口较矮时压缩弹窗；键盘收起后恢复 80% 高度。 */
+  private isCompactLandscape(): boolean {
+    return this.keyboardHeightVp > 0 && this.windowHeightVp > 0 && this.windowHeightVp <= 700;
+  }
+
+  /** 可用高度减去键盘和系统避让间隔；正文滚动，标题与保存按钮保持固定可达。 */
+  private compactDialogHeight(): number {
+    const availableVp: number = this.windowHeightVp - this.keyboardHeightVp - 32;
+    return Math.max(150, Math.min(220, availableVp));
+  }
+
+  /** 键盘未弹出时沿用原 80% 高度，短窗口键盘态使用压缩后的 vp 高度。 */
+  private dialogHeight(): Length {
+    return this.isCompactLandscape() ? this.compactDialogHeight() : '80%';
   }
 
   @Builder
@@ -284,7 +303,7 @@ export struct DecryptionSettingsDialog {
       .mode(NavigationMode.Stack)
       .bindToScrollable([this.formScroller])
       .width('100%')
-      .height('80%')
+      .height(this.dialogHeight())
       .backgroundColor(Color.Transparent)
       .borderRadius(14)
       .clip(true);
@@ -293,7 +312,7 @@ export struct DecryptionSettingsDialog {
         this.dialogContent(true);
       }
       .width('100%')
-      .height('80%')
+      .height(this.dialogHeight())
       .backgroundColor(Color.Transparent)
       .borderRadius(14)
       .clip(true);

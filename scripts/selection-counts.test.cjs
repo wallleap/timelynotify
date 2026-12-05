@@ -24,7 +24,7 @@ function fixture() {
   const barProps = [];
   const listState = { totals: new Map([['history', 2]]), messages: [], failed: false, hold: null, deferIdentities: false, allIds: [] };
   const names = ['refreshSelectedGroupCounts', 'onSelectedIdsChanged', 'onIsEditingChanged',
-    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts', 'refreshVisibleAfterSyncPage', 'presentListReadFailure', 'reconcileSelectedIdsAfterRefresh', 'editActionBar',
+    'enterEditMode', 'exitEditMode', 'onPageVisibleChanged', 'preserveDetailForNavigationRebuild', 'aboutToDisappear', 'hasCurrentSelectedGroupCounts', 'refreshVisibleAfterSyncPage', 'presentListReadFailure', 'reconcileSelectedIdsAfterRefresh', 'editActionBar',
     'toggleAllSelection', 'canApplySelectionAction', 'areAllVisibleMessagesSelected'];
   const code = `class Harness { ${names.map(name => method(name)).join('\n')}
     ${method('invalidateSelectedGroupCounts', true)} }; exports.Harness = Harness;`;
@@ -55,6 +55,7 @@ function fixture() {
     indexPageVisible: true, homeTabIndex: 0, keys: ['test-source'], loadSeq: 0,
     getVisibleHistoryKeys() { return this.keys; }, updateHoldingHandSubscription() {}, onSyncRevisionChanged() {},
     cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},
+    publishDetailSnapshot() {}, restoreDetailTimer: -1,
     stopSearchScrollSampling() {}, searchSeq: 0, searchBackTimer: -1, searchTimer: -1,
     groupSwitchTimer: -1, scrollToBottomTimer: -1 });
   return { view, pending, listState, identityPending, barProps, run: () => view.refreshSelectedGroupCounts() };

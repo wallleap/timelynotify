@@ -18,7 +18,6 @@ import {
   NotifyListDataSource,
   NotifyListRow
 } from './NotifyListDataSource';
-import { shouldUseSystemMaterialPath } from '../../utils/ImmersiveUtil';
 
 // 「跳到底部」长距离穿越时，先无动画定位到距末项多少个 ListItem 的位置，再做这一小段平滑滚动。
 const SCROLL_TO_BOTTOM_SMOOTH_RANGE: number = 5;
@@ -55,8 +54,9 @@ export struct NotifyMessageList {
   @Prop flatLoadingMore: boolean = false;
   @Prop statusBarHeight: number = 0;
   @Prop navBarHeight: number = 0;
+  // 页面按底部导航形态计算出的列表末尾占位，避免侧边导航继续预留 Tab 高度。
+  @Prop bottomSpacerHeight: number = 0;
   @Prop topInset: number = 0;
-  @Prop immersiveLightEnabled: boolean = true;
   // 「跳到底部」触发信号：页面每次自增，Watch 到变化后执行两段式定位滚动。
   @Prop @Watch('onScrollToBottomRequested') scrollToBottomSignal: number = 0;
   listScroller: Scroller = new Scroller();
@@ -241,7 +241,7 @@ export struct NotifyMessageList {
       ListItem() {
         Row()
           .width('100%')
-          .height(this.navBarHeight + (shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? 72 : 64));
+          .height(this.bottomSpacerHeight);
       }
     }
     .width('100%')

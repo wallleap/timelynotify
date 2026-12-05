@@ -2,6 +2,9 @@ import { NotifyView } from '../views/NotifyView';
 import { MineView } from '../views/MineView';
 import { ServerView } from '../views/ServerView';
 import {
+  isCompactLandscapeWindow,
+  KEY_CUTOUT_LEFT_VP,
+  KEY_CUTOUT_RIGHT_VP,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   resolveBlurStyle,
   shouldUseSystemMaterialPath
@@ -15,7 +18,9 @@ import {
   KEY_NOTIFY_EDITING,
   KEY_NOTIFY_SEARCH_BACK_ACTIVE,
   KEY_NOTIFY_SEARCH_BACK_SIGNAL,
-  KEY_NOTIFY_SYNC_PROGRESS
+  KEY_NOTIFY_SYNC_PROGRESS,
+  KEY_WINDOW_HEIGHT_VP,
+  KEY_WINDOW_WIDTH_VP
 } from '../common/Constant';
 import { NotifySyncService } from '../services/NotifySyncService';
 import { AntiPeepService } from '../services/AntiPeepService';
@@ -25,6 +30,9 @@ const STANDARD_TAB_BAR_HEIGHT: number = 56;
 const FLOATING_TAB_BAR_HEIGHT: number = 64;
 // 无导航指示条时对应悬浮导航栏的 padding_level8 底距。
 const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
+// 手机矮横屏的判定共享给独立路由页；Pura X View 横屏约 744vp 也使用该紧凑形态。
+const COMPACT_LANDSCAPE_TITLE_TOP_INSET: number = 12;
+const WIDE_SCREEN_MIN_WIDTH: number = 1440;
 
 // 底部 Tab 项定义
 interface TabItem {
@@ -37,6 +45,13 @@ interface TabItem {
 @Component
 struct Index {
   @StorageProp('navBarHeight') navBarHeight: number = 0;
+  @StorageProp('statusBarHeight') statusBarHeight: number = 0;
+  // 横屏左右挖孔宽度由 EntryAbility 同步；普通设备为 0，不影响既有布局。
+  @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
+  @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
+  // 主窗口尺寸由 EntryAbility 同步；矮横屏在 1440vp 前也切换侧边导航，避免底部 Tab 挤占正文。
+  @StorageProp(KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 0;
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
   // 沉浸光感用户开关（API 26+ 生效；MineView Toggle 切换后经 AppStorage 同步，此处自动重渲染切换分支）
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
   // 当前选中 Tab：经 @StorageLink 双向同步到 AppStorage，NotifyView 通过 @Watch 监听以在切走时退出多选模式
@@ -53,8 +68,8 @@ struct Index {
   @StorageProp(KEY_NOTIFY_SEARCH_BACK_ACTIVE) notifySearchBackActive: boolean = false;
   @StorageProp(KEY_NOTIFY_SYNC_PROGRESS) syncProgress: string = '';
   // ─── 一多适配三形态：窗口断点经 mediaquery 监听实时刷新 ───
-  // <750vp 单栏：底部 Tabs，详情为半模态 Sheet；
-  // 750~1440vp 双栏：底部 Tabs，详情由 NotifyView 内嵌右侧固定宽面板；
+  // <750vp 单栏：默认底部 Tabs，手机矮横屏也会改用侧边导航，详情为半模态 Sheet；
+  // 750~1440vp 双栏：默认底部 Tabs，手机矮横屏改用侧边导航释放纵向空间；
   // ≥1440vp 三栏：左侧侧边导航栏，内容占剩余宽度（详情面板仍在 NotifyView 内最右）
   @State isWideScreen: boolean = false;
   private wideScreenListener: mediaquery.MediaQueryListener | undefined = undefined;
@@ -118,12 +133,12 @@ struct Index {
     .tabBar(this.tabBuilder(this.tabs[0], 0));
 
     TabContent() {
-      ServerView()
+      ServerView({ statusBottomInset: bottomInset })
     }
     .tabBar(this.tabBuilder(this.tabs[1], 1));
 
     TabContent() {
-      MineView()
+      MineView({ statusBottomInset: bottomInset })
     }
     .tabBar(this.tabBuilder(this.tabs[2], 2))
   }
@@ -172,9 +187,10 @@ struct Index {
         this.sideNavItem(this.tabs[1], 1);
         this.sideNavItem(this.tabs[2], 2);
       }
-      .width(96)
+      // 侧栏背景延伸进挖孔区，同时按挖孔宽度外扩轨道；扣除左右 padding 后导航项仍保持 72vp 宽。
+      .width(96 + this.cutoutLeftVp)
       .height('100%')
-      .padding({ left: 12, right: 12, bottom: 16 + this.navBarHeight })
+      .padding({ left: 12 + this.cutoutLeftVp, right: 12, bottom: 16 + this.navBarHeight })
       .justifyContent(FlexAlign.End)
       .backgroundColor($r('app.color.color_bg_navigation'))
 
@@ -182,18 +198,24 @@ struct Index {
       //（通知 Tab 的详情面板由 NotifyView 内部再分栏，贴最右侧）
       Column() {
         if (this.currentIndex === 0) {
-          NotifyView({ statusBottomInset: this.navBarHeight });
+          NotifyView({
+            statusBottomInset: this.navBarHeight,
+            compactLandscapeDetailWidthVp: this.compactLandscapeDetailWidth()
+          });
         } else if (this.currentIndex === 1) {
-          ServerView()
+          ServerView({ statusBottomInset: this.navBarHeight })
         } else {
-          MineView()
+          MineView({ statusBottomInset: this.navBarHeight })
         }
       }
       .layoutWeight(1)
       .height('100%')
+      .padding({ right: this.cutoutRightVp })
     }
     .width('100%')
     .height('100%')
+    .padding({ top: this.compactLandscapeTopInset() })
+    .backgroundColor($r('app.color.color_bg_page'))
   }
 
   aboutToAppear(): void {
@@ -201,9 +223,11 @@ struct Index {
     this.barSelectedIndex = this.currentIndex;
     NotifySyncService.getInstance().setTabIndex(this.currentIndex);
     // 一多：≥1440vp（对齐官方 xl 断点）进入三栏形态：左侧侧边导航 + 内容占剩余宽度；
-    // 750~1440vp 双栏形态沿用底部 Tabs，详情面板由 NotifyView 内部呈现。
+    // 750~1440vp 双栏形态默认沿用底部 Tabs；矮横屏由 useSideNavigation 额外切换侧边导航，
+    // 700~750vp 的窄横屏仍保持单栏详情，但同样使用侧边导航释放高度。
     // 使用 UIContext.getMediaQuery()，顶层 mediaquery.matchMediaSync 已弃用
-    this.wideScreenListener = this.getUIContext().getMediaQuery().matchMediaSync('(min-width: 1440vp)');
+    this.wideScreenListener = this.getUIContext().getMediaQuery()
+      .matchMediaSync(`(min-width: ${WIDE_SCREEN_MIN_WIDTH}vp)`);
     this.isWideScreen = this.wideScreenListener.matches;
     this.wideScreenListener.on('change', (result: mediaquery.MediaQueryResult) => {
       this.isWideScreen = result.matches;
@@ -254,6 +278,11 @@ struct Index {
     AntiPeepService.setPageActive(this.pageVisible && (index === 0 || index === 1));
   }
 
+  /** 横屏根内容统一避开左右挖孔；背景仍延伸到屏边，只有交互内容内收。 */
+  private horizontalCutoutPadding(): Padding {
+    return { left: this.cutoutLeftVp, right: this.cutoutRightVp };
+  }
+
   /** 宽屏侧边导航切换 Tab：先同步 hdsSelectedIndex，避免 @Watch 回调对未挂载的 HdsTabs 控制器调用 changeIndex。 */
   private selectSideTab(index: number): void {
     if (index === this.currentIndex) {
@@ -279,6 +308,30 @@ struct Index {
     return false;
   }
 
+  /** 手机横屏的短窗口：宽度已够双栏但高度不足时，侧边导航比底部 Tab 更能保留正文空间。 */
+  private isCompactLandscape(): boolean {
+    return isCompactLandscapeWindow(this.windowWidthVp, this.windowHeightVp, WIDE_SCREEN_MIN_WIDTH);
+  }
+
+  /** 宽屏 breakpoint 与手机矮横屏共用同一套侧边导航实现。 */
+  private useSideNavigation(): boolean {
+    return this.isWideScreen || this.isCompactLandscape();
+  }
+
+  /** 手机横屏隐藏状态栏后仍保留一级标题的上边距；降级标题栏自身贴顶，不再外移。 */
+  private compactLandscapeTopInset(): number {
+    return this.isCompactLandscape() && this.statusBarHeight === 0 &&
+      shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? COMPACT_LANDSCAPE_TITLE_TOP_INSET : 0;
+  }
+
+  /** 矮横屏分栏边界按整块屏幕半宽；右侧挖孔预留条从详情半宽内扣除。 */
+  private compactLandscapeDetailWidth(): number {
+    if (!this.isCompactLandscape()) {
+      return 0;
+    }
+    return Math.max(0, this.windowWidthVp / 2 - this.cutoutRightVp);
+  }
+
   build() {
     // 语言切换后翻转 if/else 分支销毁重建整棵视图树，
     // 保证底栏标签、页面文案及物化字符串全部切到新语言（无残留、无需重启应用）
@@ -289,11 +342,11 @@ struct Index {
     }
   }
 
-  /** 主内容三种形态：三栏侧边导航 / HdsTabs 悬浮胶囊 / 标准 Tabs 降级。 */
+  /** 主内容三种形态：侧边导航 / HdsTabs 悬浮胶囊 / 标准 Tabs 降级。 */
   @Builder
   private mainContent() {
-    if (this.isWideScreen) {
-      // ─── 宽屏（≥600vp）：侧边导航 + 内容区分栏 ───
+    if (this.useSideNavigation()) {
+      // ─── 宽屏或手机矮横屏：侧边导航 + 内容区分栏 ───
       this.wideScreenLayout();
     } else if (shouldUseSystemMaterialPath(this.immersiveLightEnabled)) {
       // ─── API 26+: HdsTabs 悬浮胶囊 + systemMaterialEffect 沉浸光感 ───
@@ -302,10 +355,11 @@ struct Index {
           this.tabsContent(FLOATING_TAB_BAR_HEIGHT +
             (this.navBarHeight > 0 ? this.navBarHeight : FLOATING_TAB_BAR_DEFAULT_MARGIN));
         }
-        // 语言切换整树重建后恢复用户所在 Tab（HdsTabs 不接受 index 初始值，重建默认回第一项）
+        // 语言或 1440vp 导航形态重建后恢复用户所在 Tab。HdsTabs 不接受 index 初始值，
+        // 新实例内部总是先落在第一项，因此不能仅凭 hdsSelectedIndex 与 currentIndex 相同就跳过恢复。
         .onAppear(() => {
-          if (this.hdsSelectedIndex !== this.currentIndex) {
-            this.hdsSelectedIndex = this.currentIndex;
+          this.hdsSelectedIndex = this.currentIndex;
+          if (this.currentIndex !== 0) {
             this.hdsController.changeIndex(this.currentIndex);
           }
         })
@@ -333,8 +387,10 @@ struct Index {
           NotifySyncService.getInstance().setTabIndex(index);
         })
       }
+      .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
+      .backgroundColor($r('app.color.color_bg_page'))
     } else {
       // ─── API < 26: 标准 Tabs + 自定义顶栏（barBackgroundBlurStyle 降级）───
       Column() {
@@ -355,6 +411,7 @@ struct Index {
           NotifySyncService.getInstance().setTabIndex(index);
         })
       }
+      .padding(this.horizontalCutoutPadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_navigation'))

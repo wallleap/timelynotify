@@ -1,6 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { hdsMaterial, HdsNavigation, HdsNavigationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
-import { DOMAIN } from '../common/Constant';
+import { DOMAIN, KEY_KEYBOARD_HEIGHT_VP, KEY_WINDOW_HEIGHT_VP } from '../common/Constant';
 import { AppContextStore } from '../common/AppContextStore';
 import { KEY_ANTI_PEEP_BLUR } from '../services/AntiPeepService';
 import { getDialogBackgroundOptions, shouldUseSystemMaterialPath } from '../utils/ImmersiveUtil';
@@ -11,6 +11,17 @@ const TAG: string = 'ServerActionDlg';
 // 空 builder 占位（给 controller 字段做默认值，避免 SDK 注入前空引用崩溃）
 @Builder
 function emptyActionBuilder(): void {
+}
+
+/** 键盘弹出且窗口较矮时压缩表单；键盘收起后恢复自然内容高度。 */
+function useCompactKeyboardLayout(windowHeightVp: number, keyboardHeightVp: number): boolean {
+  return keyboardHeightVp > 0 && windowHeightVp > 0 && windowHeightVp <= 700;
+}
+
+/** 可用高度减去键盘和系统避让间隔，保证取消/保存始终留在可视区。 */
+function compactKeyboardDialogHeight(windowHeightVp: number, keyboardHeightVp: number): number {
+  const availableVp: number = windowHeightVp - keyboardHeightVp - 32;
+  return Math.max(150, Math.min(200, availableVp));
 }
 
 // 服务器项操作菜单（复制/重置还原Key/客户端Token/重命名/删除 + 右上角 close icon）
@@ -249,6 +260,9 @@ export struct ServerRenameDialog {
     offset: { dx: 0, dy: 0 },
   });
   @State inputName: string = '';
+  // 主窗口尺寸和键盘高度由 EntryAbility 全局同步；短窗口弹键盘时压缩表单并固定按钮。
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
+  @StorageProp(KEY_KEYBOARD_HEIGHT_VP) keyboardHeightVp: number = 0;
   // 当前服务地址提取出的域名，仅用于留空名称时的展示说明。
   serverDomain: string = '';
   // 通过回调拉取初始名（闭包捕获外层 this，open 时取最新值）
@@ -260,14 +274,9 @@ export struct ServerRenameDialog {
     this.inputName = this.getInitName();
   }
 
-  build() {
+  @Builder
+  private renameFormFields() {
     Column({ space: 12 }) {
-      Text($r('app.string.srvact_rename_title'))
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .width('100%')
-        .textAlign(TextAlign.Center);
-
       Text($r('app.string.srvact_rename_hint', this.serverDomain))
         .blur(this.antiPeepBlur ? 22 : 0)
         .accessibilityLevel(this.antiPeepBlur ? 'no-hide-descendants' : 'auto')
@@ -278,41 +287,83 @@ export struct ServerRenameDialog {
 
       TextInput({ placeholder: $r('app.string.srvact_rename_placeholder'), text: this.inputName })
         .width('100%')
-        .height(42)
+        .height(useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp) ? 38 : 42)
         .backgroundColor($r('app.color.color_bg_input_glass'))
         .borderRadius(8)
         .padding({ left: 12, right: 12 })
         .onChange((val: string) => {
           this.inputName = val;
         });
-
-      Row({ space: 8 }) {
-        Button($r('app.string.common_cancel'))
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .backgroundColor(Color.Transparent)
-          .fontColor($r('app.color.color_text_secondary'))
-          .borderRadius(8)
-          .onClick(() => {
-            this.close();
-          });
-
-        Button($r('app.string.common_save'))
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .backgroundColor($r('app.color.color_brand'))
-          .borderRadius(8)
-          .onClick(() => {
-            this.confirm();
-          });
-      }
-      .width('100%');
     }
-    .padding(18)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14);
+    .width('100%');
+  }
+
+  @Builder
+  private renameDialogBody() {
+    Text($r('app.string.srvact_rename_title'))
+      .fontSize(17)
+      .fontWeight(FontWeight.Bold)
+      .width('100%')
+      .textAlign(TextAlign.Center);
+
+    if (useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp)) {
+      // 紧凑模式只滚动说明和输入框，标题与按钮固定，避免键盘避让只保证输入框可见。
+      Scroll() {
+        this.renameFormFields();
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.Spring);
+    } else {
+      this.renameFormFields();
+    }
+
+    Row({ space: 8 }) {
+      Button($r('app.string.common_cancel'))
+        .layoutWeight(1)
+        .height(useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp) ? 36 : 40)
+        .fontSize(14)
+        .backgroundColor(Color.Transparent)
+        .fontColor($r('app.color.color_text_secondary'))
+        .borderRadius(8)
+        .onClick(() => {
+          this.close();
+        });
+
+      Button($r('app.string.common_save'))
+        .layoutWeight(1)
+        .height(useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp) ? 36 : 40)
+        .fontSize(14)
+        .backgroundColor($r('app.color.color_brand'))
+        .borderRadius(8)
+        .onClick(() => {
+          this.confirm();
+        });
+    }
+    .width('100%');
+  }
+
+  build() {
+    if (useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp)) {
+      Column({ space: 8 }) {
+        this.renameDialogBody();
+      }
+      .width('100%')
+      .height(compactKeyboardDialogHeight(this.windowHeightVp, this.keyboardHeightVp))
+      .padding({ left: 18, right: 18, top: 12, bottom: 12 })
+      .backgroundColor(Color.Transparent)
+      .borderRadius(14)
+      .clip(true);
+    } else {
+      Column({ space: 12 }) {
+        this.renameDialogBody();
+      }
+      .width('100%')
+      .padding(18)
+      .backgroundColor(Color.Transparent)
+      .borderRadius(14);
+    }
   }
 
   private close(): void {
@@ -342,6 +393,9 @@ export struct ServerKeyDialog {
   });
   @State inputKey: string = '';
   @State currentKey: string = '';
+  // 主窗口尺寸和键盘高度由 EntryAbility 全局同步；短窗口弹键盘时压缩表单并固定按钮。
+  @StorageProp(KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 0;
+  @StorageProp(KEY_KEYBOARD_HEIGHT_VP) keyboardHeightVp: number = 0;
   getCurrentKey: () => string = () => '';
   // inputKey 为空 = 重置；有值 = 还原
   onConfirm: (inputKey: string) => void = (_k: string) => {
@@ -352,22 +406,9 @@ export struct ServerKeyDialog {
     this.inputKey = '';
   }
 
-  build() {
+  @Builder
+  private keyFormFields() {
     Column({ space: 12 }) {
-      if (this.inputKey.trim().length === 0) {
-        Image($r('app.media.danger_colorful'))
-          .width(48)
-          .height(48)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .alignSelf(ItemAlign.Center);
-      }
-      Text($r('app.string.srvact_action_reset_key'))
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .width('100%')
-        .textAlign(TextAlign.Center);
-
       Column({ space: 4 }) {
         Text($r('app.string.srvact_key_current',
           this.currentKey && this.currentKey.length > 0 ? this.currentKey : this.unregisteredText()))
@@ -385,42 +426,93 @@ export struct ServerKeyDialog {
 
       TextInput({ placeholder: $r('app.string.srvact_key_placeholder'), text: this.inputKey })
         .width('100%')
-        .height(42)
+        .height(useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp) ? 38 : 42)
         .backgroundColor($r('app.color.color_bg_input_glass'))
         .borderRadius(8)
         .padding({ left: 12, right: 12 })
         .onChange((val: string) => {
           this.inputKey = val;
         });
-
-      Row({ space: 8 }) {
-        Button($r('app.string.common_cancel'))
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .backgroundColor(Color.Transparent)
-          .fontColor($r('app.color.color_text_secondary'))
-          .borderRadius(8)
-          .onClick(() => {
-            this.close();
-          });
-
-        Button(this.inputKey.trim().length > 0 ?
-          $r('app.string.srvact_key_restore') : $r('app.string.srvact_key_reset'))
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(14)
-          .backgroundColor($r('app.color.color_brand'))
-          .borderRadius(8)
-          .onClick(() => {
-            this.confirm();
-          });
-      }
-      .width('100%');
     }
-    .padding(18)
-    .backgroundColor(Color.Transparent)
-    .borderRadius(14);
+    .width('100%');
+  }
+
+  @Builder
+  private keyDialogBody() {
+    if (this.inputKey.trim().length === 0 &&
+      !useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp)) {
+      Image($r('app.media.danger_colorful'))
+        .width(48)
+        .height(48)
+        .objectFit(ImageFit.Contain)
+        .draggable(false)
+        .alignSelf(ItemAlign.Center);
+    }
+    Text($r('app.string.srvact_action_reset_key'))
+      .fontSize(17)
+      .fontWeight(FontWeight.Bold)
+      .width('100%')
+      .textAlign(TextAlign.Center);
+
+    if (useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp)) {
+      // 紧凑模式只滚动说明和输入框，标题与按钮固定；警示图标让位给关键操作。
+      Scroll() {
+        this.keyFormFields();
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.Spring);
+    } else {
+      this.keyFormFields();
+    }
+
+    Row({ space: 8 }) {
+      Button($r('app.string.common_cancel'))
+        .layoutWeight(1)
+        .height(useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp) ? 36 : 40)
+        .fontSize(14)
+        .backgroundColor(Color.Transparent)
+        .fontColor($r('app.color.color_text_secondary'))
+        .borderRadius(8)
+        .onClick(() => {
+          this.close();
+        });
+
+      Button(this.inputKey.trim().length > 0 ?
+        $r('app.string.srvact_key_restore') : $r('app.string.srvact_key_reset'))
+        .layoutWeight(1)
+        .height(useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp) ? 36 : 40)
+        .fontSize(14)
+        .backgroundColor($r('app.color.color_brand'))
+        .borderRadius(8)
+        .onClick(() => {
+          this.confirm();
+        });
+    }
+    .width('100%');
+  }
+
+  build() {
+    if (useCompactKeyboardLayout(this.windowHeightVp, this.keyboardHeightVp)) {
+      Column({ space: 8 }) {
+        this.keyDialogBody();
+      }
+      .width('100%')
+      .height(compactKeyboardDialogHeight(this.windowHeightVp, this.keyboardHeightVp))
+      .padding({ left: 18, right: 18, top: 12, bottom: 12 })
+      .backgroundColor(Color.Transparent)
+      .borderRadius(14)
+      .clip(true);
+    } else {
+      Column({ space: 12 }) {
+        this.keyDialogBody();
+      }
+      .width('100%')
+      .padding(18)
+      .backgroundColor(Color.Transparent)
+      .borderRadius(14);
+    }
   }
 
   private close(): void {
