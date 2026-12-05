@@ -1903,33 +1903,8 @@ export struct NotifyView {
   @Builder
   inlineDetailPanel() {
     Column() {
-      // 面板标题栏：避让状态栏，标题 + 关闭按钮
-      Row() {
-        Text($r('app.string.notify_detail_title'))
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.color_text_primary'))
-          .layoutWeight(1);
-        SymbolGlyph($r('sys.symbol.xmark'))
-          .fontSize(18)
-          .fontColor([$r('app.color.color_text_secondary')])
-          .padding(10)
-          .onClick(() => {
-            this.detailSelectionController.clearSelection();
-            this.showDetail = false;
-          });
-      }
-      .width('100%')
-      .height(this.statusBarHeight + 56)
-      .padding({ left: 20, right: 8 })
-      .alignItems(VerticalAlign.Center)
-
-      // 详情正文：与 Sheet 形态共用同一内容构建
-      Column() {
-        this.detailContent();
-      }
-      .width('100%')
-      .layoutWeight(1)
+      // 内嵌详情与 Sheet 共用 MODAL 标题栏，滚动正文穿入标题栏下方形成一致的材质效果。
+      this.detailBuilder();
     }
     // 45% 以面板父级实际内容区为基准；maxWidth 只限制普通分栏，折叠展开仍保留对半布局。
     .width(this.foldExpanded ? '50%' : '45%')
@@ -1962,6 +1937,7 @@ export struct NotifyView {
       this.detailContent();
     }
     .titleBar(getSheetTitleBar($r('app.string.notify_detail_title'), () => {
+      this.detailSelectionController.clearSelection();
       this.showDetail = false;
     }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)))
     .hideBackButton(true)
