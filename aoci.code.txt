@@ -13,15 +13,15 @@ hvigorfile.ts[FV5T]: F:接入Hvigor应用级内置构建任务 | R:code:entry/hv
 oh-package-lock.json5[FV5T]: F:锁定Hypium与Hamock开发依赖版本来源及完整性 | R:code:oh-package.json5 | A:lockfileVersion3 | S:自动生成锁文件由OHPM维护，不能手动改写
 oh-package.json5[FV6T]: F:声明OHPM工程模型、空运行依赖与官方测试开发依赖 | R:code:oh-package-lock.json5 | A:Hypium1.0.25、Hamock1.0.0 | S:无第三方运行依赖不代表没有测试依赖
 .gitmodules[FV6T]: F:声明docs-source文档仓库子模块的检出位置和远程来源 | R:code:scripts/package-local-docs.cjs | A:docs-source | S:文档版本由父仓库gitlink固定，构建应检出该版本而非远端最新分支
-TESTING.md[SQ6M]: F:说明CI及通知设置保存边界，记录解密回归、屏幕旋转、矮横屏导航、挖孔避让、底部留白与弹窗实测验收步骤 | R:code:scripts/encryption-config.test.cjs,code:scripts/encryption-recovery-dialog.test.cjs,code:scripts/app-update.test.cjs,code:.github/scripts/check-immersive-boundary.sh | A:Hypium、hdc、Node、旋转和Sheet人工验收 | S:构建不替代视觉；禁反向竖屏；安全区键盘折叠实测；矮横屏侧栏融挖孔，沉浸独立页补顶，降级横屏内边距加4vp；底部Tab加8vp，侧栏末尾手势条加16vp；Sheet验回弹防窥
+TESTING.md[SQ6M]: F:说明CI及通知设置保存边界，记录解密回归、屏幕旋转、矮横屏导航、挖孔避让、底部留白与弹窗实测验收步骤 | R:code:scripts/encryption-config.test.cjs,code:scripts/encryption-recovery-dialog.test.cjs,code:scripts/app-update.test.cjs,code:.github/scripts/check-immersive-boundary.sh | A:Hypium、hdc、Node、旋转和Sheet人工验收 | S:构建不替代视觉；禁反向竖屏；键盘折叠实测；Hypium/Linux仅明确跳过；矮横屏侧栏融挖孔，沉浸独立页补顶、降级内边距加4vp；底部Tab加8vp，侧栏手势条加16vp；Sheet验回弹防窥
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/scripts/===
 check-immersive-boundary.sh[TQ7T]: F:扫描 ArkTS 代码并阻止组件绕过沉浸材质工具边界 | R:code:entry/src/main/ets/utils/ImmersiveUtil.ets | A:脚本参数为可选源码根目录 | S:仅 ImmersiveUtil 可做能力判断与材质实例化；命中违规退出1，扫描错误退出2
 check-hypium-result.cjs[TQ7T]: F:核对Hypium文本报告逐项状态与汇总，仅全部成功才零退出 | R:- | A:validateReport、CLI结果路径 | S:Hvigor零退出不证明通过；拒绝忽略未知空缺截断重复及计数冲突，不打印失败堆栈
-run-hypium-tests.sh[OV7T]: F:严格执行本地Hypium并校验本轮真实结果 | R:code:.github/scripts/check-hypium-result.cjs | A:HVIGORW | S:仅无依赖声明可跳过；先删固定旧报告，pipefail保留Hvigor失败码；零退出仍验报告，不运行设备套件
+run-hypium-tests.sh[OV7T]: F:在支持平台严格执行本地Hypium并校验本轮真实结果，Linux按官方限制明确跳过 | R:code:.github/scripts/check-hypium-result.cjs | A:HVIGORW | S:Linux宿主不调用Hvigor并输出CI警告；macOS/Windows仅无依赖声明可跳过；先删固定旧报告，pipefail保留失败码，零退出仍验报告
 
 ===/Users/luwang/Workspace/code/Project/timelynotify/timelynotify-harmony/.github/workflows/===
-build-check.yml[OV7S]: F:拉取固定文档并执行推送PR双模式HAP编译及debug本地Hypium结果门禁 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/hypium-ci.test.cjs,code:docker/ci/Dockerfile | A:push、pull_request、workflow_dispatch | S:托管24.04加载SDK容器，自托管用预装SDK；debug测试先跑门禁回归再限时10分钟，失败阻断；不验证设备原生套件
+build-check.yml[OV7S]: F:拉取固定文档并执行推送PR双模式HAP编译及debug本地Hypium结果门禁 | R:code:.github/scripts/run-hypium-tests.sh,code:scripts/hypium-ci.test.cjs,code:docker/ci/Dockerfile | A:push、pull_request、workflow_dispatch | S:托管24.04加载SDK容器，自托管用预装SDK；debug先跑门禁回归再限时执行，Linux按官方限制明确跳过，支持平台失败阻断；不验证设备原生套件
 docker-image.yml[OV6S]: F:在固定 Ubuntu24.04 上手动下载校验 CLT 并构建推送 GHCR CI 镜像 | R:code:docker/ci/Dockerfile | A:workflow_dispatch | S:镜像不随源码变更自动重建；CLT压缩包按SHA256缓存并强制校验；宿主固定版本不改变Dockerfile基础镜像
 release.yml[OV8L]: F:由标签构建签名APP并创建Release，上传AGC前检查匹配发布类型的可编辑草稿 | R:code:bin/versioning.sh,code:docker/ci/Dockerfile,code:entry/src/main/ets/generated/BuildInfo.ets | A:prepare、build-sign、upload-agc、github-release | S:整体重签.app；AGC仅登记需控制台发布，草稿须state=7且匹配releaseType，查询失败放行由上传报错；托管24.04加载SDK容器；多文件artifact保持archive=true
 
@@ -280,7 +280,7 @@ selected-export.test.cjs[TU7M]: F:回归选中导出筛选、文件完整性及�
 all-export.test.cjs[TU7M]: F:回归全量导出完整性和提示会话，验证订阅偏好保存确认、原串补偿及恢复失败门禁 | R:code:entry/src/main/ets/services/NotifyExportService.ets,code:entry/src/main/ets/components/minesections/NotifySettingsSection.ets | A:node --test、TYPESCRIPT_PATH | S:执行真实服务和页面方法，Picker及Preferences内存磁盘为替身；注入put/flush前后失败，不读写用户文件偏好，不证明原生Watch或视觉回退
 selected-export-query.test.cjs[TP7S]: F:验证选中导出主键查询计划、少量选择读放大、分批排序过期过滤、旧接口兼容及失败释放 | R:code:entry/src/main/ets/services/MessageCacheStore.ets,code:entry/src/main/ets/model/NotifyMessage.ets | A:node --test、TYPESCRIPT_PATH | S:Node内存SQLite执行真实建表SQL、模型及查询；五万行虚构，不打开应用库，不证明HarmonyOS RDB真机耗时
 crypto-instrument.test.cjs[TS7S]: F:执行设备测试源码以Node密码对照验证向量及负向断言防误判 | R:code:entry/src/ohosTest/ets/test/Crypto.test.ets | A:node --test、TYPESCRIPT_PATH | S:验证缺能力、环境错误、无关IV错误和接受篡改均失败；服务与Hypium为替身，不证明Harmony原生执行
-hypium-ci.test.cjs[TQ7S]: F:回归Hypium报告严格解析及工作流进程失败、旧报告和依赖跳过边界 | R:code:.github/scripts/check-hypium-result.cjs,code:.github/scripts/run-hypium-tests.sh,code:.github/workflows/build-check.yml | A:node --test | S:隔离含空格临时仓库，执行真实步骤命令但Hvigor为替身；校验非零透传与零退失败，不代表托管Runner已运行
+hypium-ci.test.cjs[TQ7S]: F:回归Hypium报告严格解析及工作流平台跳过、进程失败、旧报告和依赖跳过边界 | R:code:.github/scripts/check-hypium-result.cjs,code:.github/scripts/run-hypium-tests.sh,code:.github/workflows/build-check.yml | A:node --test | S:隔离含空格临时仓库，用替身uname覆盖平台并执行真实步骤命令，Hvigor为替身；校验Linux不调用、非零透传与零退失败，不代表托管Runner已运行
 server-add.test.cjs[TC7M]: F:回归添加与已有地址Token确认、失败恢复及切换排队和弹窗重试并发 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/components/server/AddServerDialog.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器提取确认方法，Preferences整份flush与注册为替身；添加先成再切换；不证明真机故障或交互
 server-delete.test.cjs[TC7M]: F:回归删除写盘恢复、至少一项、切换排队及两页清密钥门禁 | R:code:entry/src/main/ets/services/ServerManager.ets,code:entry/src/main/ets/components/server/ServerList.ets,code:entry/src/main/ets/views/NotifyView.ets | A:node --test、TYPESCRIPT_PATH | S:真实管理器与提取回调，整份flush和清理注册为替身；删除先成再切换，已删目标拒切；非真机故障或清理可靠性验证
 server-switch.test.cjs[TC7S]: F:回归选中ID写盘失败恢复、快速切换及删除顺序和注册启动时机 | R:code:entry/src/main/ets/services/ServerManager.ets | A:node --test、TYPESCRIPT_PATH | S:转译真实管理器，Preferences内存磁盘及注册为替身；验证同目标先恢复和注册失败不回滚，不证明设备或弹窗表现
