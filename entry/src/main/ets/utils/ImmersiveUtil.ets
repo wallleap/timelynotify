@@ -71,6 +71,11 @@ export function getCompactLandscapePageTopInset(widthVp: number, heightVp: numbe
     COMPACT_LANDSCAPE_PAGE_TOP_INSET : 0;
 }
 
+/** 横屏隐藏状态栏时，为仍贴近屏幕顶部的降级标题栏内容补充少量内部上间距。 */
+export function getHiddenStatusBarLandscapeTitleInset(widthVp: number, heightVp: number, statusBarHeight: number): number {
+  return widthVp > 0 && heightVp > 0 && widthVp > heightVp && statusBarHeight === 0 ? 4 : 0;
+}
+
 /**
  * 计算滚动内容末尾和悬浮按钮的底部留白。
  * bottomInset 是主页按实际导航形态传入的底部遮挡总高；不大于手势条高度时表示没有底部 Tab。
