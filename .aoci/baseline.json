@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-05T05:47:38Z",
+  "updated_at": "2026-12-05T06:00:44Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -519,9 +519,9 @@
     },
     "entry/src/main/ets/pages/Index.ets": {
       "role": "index",
-      "sha256": "24fc57e778470aba96f6079804e887df485b25c01df95a5199f007f1641b97b5",
-      "size": 16619,
-      "normalized_sha256": "24fc57e778470aba96f6079804e887df485b25c01df95a5199f007f1641b97b5"
+      "sha256": "d438c9172a792b1b219a1af40f6da83323b4770ca8ccbb8120c2918a0b28d1a1",
+      "size": 16671,
+      "normalized_sha256": "d438c9172a792b1b219a1af40f6da83323b4770ca8ccbb8120c2918a0b28d1a1"
     },
     "entry/src/main/ets/pages/LocalDocumentPage.ets": {
       "role": "index",
