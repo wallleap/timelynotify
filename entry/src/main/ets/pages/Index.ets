@@ -32,6 +32,7 @@ const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
 // 手机横屏高度成为主要约束：750vp 已能容纳双栏，矮窗口改用侧栏释放底部空间。
 const COMPACT_LANDSCAPE_MIN_WIDTH: number = 750;
 const COMPACT_LANDSCAPE_MAX_HEIGHT: number = 500;
+const COMPACT_LANDSCAPE_TITLE_TOP_INSET: number = 8;
 const WIDE_SCREEN_MIN_WIDTH: number = 1440;
 
 // 底部 Tab 项定义
@@ -45,6 +46,7 @@ interface TabItem {
 @Component
 struct Index {
   @StorageProp('navBarHeight') navBarHeight: number = 0;
+  @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   // 横屏左右挖孔宽度由 EntryAbility 同步；普通设备为 0，不影响既有布局。
   @StorageProp(KEY_CUTOUT_LEFT_VP) cutoutLeftVp: number = 0;
   @StorageProp(KEY_CUTOUT_RIGHT_VP) cutoutRightVp: number = 0;
@@ -186,14 +188,10 @@ struct Index {
         this.sideNavItem(this.tabs[1], 1);
         this.sideNavItem(this.tabs[2], 2);
       }
-      // 挖孔占用侧栏宽度时同步加宽轨道，保留原有图标/文字内容宽度，避免只剩挤扁的窄胶囊。
-      .width(96 + (this.cutoutLeftVp > 0 ? this.cutoutLeftVp + 4 : 0))
+      // 侧栏背景延伸进挖孔区，同时按挖孔宽度外扩轨道；扣除左右 padding 后导航项仍保持 72vp 宽。
+      .width(96 + this.cutoutLeftVp)
       .height('100%')
-      .padding({
-        left: this.cutoutLeftVp + (this.cutoutLeftVp > 0 ? 16 : 12),
-        right: 12,
-        bottom: 16 + this.navBarHeight
-      })
+      .padding({ left: 12 + this.cutoutLeftVp, right: 12, bottom: 16 + this.navBarHeight })
       .justifyContent(FlexAlign.End)
       .backgroundColor($r('app.color.color_bg_navigation'))
 
@@ -214,6 +212,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .padding({ top: this.compactLandscapeTopInset() })
     .backgroundColor($r('app.color.color_bg_page'))
   }
 
@@ -318,6 +317,11 @@ struct Index {
   /** 宽屏 breakpoint 与手机矮横屏共用同一套侧边导航实现。 */
   private useSideNavigation(): boolean {
     return this.isWideScreen || this.isCompactLandscape();
+  }
+
+  /** 手机横屏隐藏状态栏后仍保留一级标题的上边距，避免标题贴近圆角屏幕边缘。 */
+  private compactLandscapeTopInset(): number {
+    return this.isCompactLandscape() && this.statusBarHeight === 0 ? COMPACT_LANDSCAPE_TITLE_TOP_INSET : 0;
   }
 
   build() {
