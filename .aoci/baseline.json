@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-05T06:12:49Z",
+  "updated_at": "2026-12-05T06:42:55Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -117,9 +117,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "36ba90e342f8303094f58fd88fd0b1409790f8aeb3fe5fef4e7138d7e19c7bcd",
-      "size": 73876,
-      "normalized_sha256": "36ba90e342f8303094f58fd88fd0b1409790f8aeb3fe5fef4e7138d7e19c7bcd"
+      "sha256": "dc498aae5bf53576f8b195698a434d7ee6ee9f75e9dca1fc0b1d8519814d2210",
+      "size": 73889,
+      "normalized_sha256": "dc498aae5bf53576f8b195698a434d7ee6ee9f75e9dca1fc0b1d8519814d2210"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -213,9 +213,9 @@
     },
     "entry/src/main/ets/abilities/EntryAbility.ets": {
       "role": "index",
-      "sha256": "e1f524d954eddbe6a81f8cd132879f7839a455709d4d3aff5532fce6cdde0a28",
-      "size": 24292,
-      "normalized_sha256": "e1f524d954eddbe6a81f8cd132879f7839a455709d4d3aff5532fce6cdde0a28"
+      "sha256": "beedcf9d0e818ad43ca9bef36d1a8e1ea49e232292b6c0b6806939461f383e1f",
+      "size": 25000,
+      "normalized_sha256": "beedcf9d0e818ad43ca9bef36d1a8e1ea49e232292b6c0b6806939461f383e1f"
     },
     "entry/src/main/ets/abilities/EntryBackupAbility.ets": {
       "role": "index",
