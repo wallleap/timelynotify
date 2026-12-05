@@ -5,6 +5,15 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 
+if [ "$(uname -s)" = "Linux" ]; then
+  message='Hypium 本地单元测试暂不支持 Linux，已在 CI 跳过；请在 macOS、Windows 或本地桌面环境执行。'
+  echo "$message"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "::warning file=.github/workflows/build-check.yml::$message"
+  fi
+  exit 0
+fi
+
 if ! grep -q '@ohos/hypium' entry/oh-package.json5 2>/dev/null \
    && ! grep -q '@ohos/hypium' oh-package.json5 2>/dev/null; then
   echo '未检测到 Hypium 依赖，跳过单元测试'

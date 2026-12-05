@@ -12,9 +12,9 @@ hvigorw test --mode module -p product=default -p module=entry@default --no-daemo
 
 如果卡在 `GenerateUnitTestResult`，先检查 Previewer 本地通信、沙箱限制及日志，不要据此判断业务断言失败。结果文件位于 `entry/.test/default/intermediates/test/coverage_data/test_result.txt`，HTML 报告位于 `entry/.test/default/outputs/test/reports/index.html`。当前已实测的本机工具链即使用例失败也可能返回退出码 0 并显示 `BUILD SUCCESSFUL`，因此必须检查结果内容。
 
-构建检查仅在 debug 矩阵执行本地 Hypium，步骤限时 10 分钟。`.github/scripts/run-hypium-tests.sh` 使用严格 Bash 退出规则，运行前只删除固定路径的旧结果文件；Hvigor 非零退出立即失败，零退出后仍由 `check-hypium-result.cjs` 核对逐项状态与末尾汇总。失败、错误、忽略、未知状态、零用例、缺失／空／截断报告及计数不一致均阻断检查，不再容错为成功；缺少 Hypium 依赖声明时保留原跳过规则。工具链报告格式变化时会明确失败，应核对新格式后更新解析器。CI 不自动运行需要设备的原生密码套件。
+构建检查仅在 debug 矩阵执行本地 Hypium，步骤限时 10 分钟。华为工具链当前不支持在 Linux 环境执行本地单元测试，Linux Runner 会明确跳过并输出警告，不能把该跳过解读为断言已通过。受支持的桌面 Runner 上，`.github/scripts/run-hypium-tests.sh` 使用严格 Bash 退出规则，运行前只删除固定路径的旧结果文件；Hvigor 非零退出立即失败，零退出后仍由 `check-hypium-result.cjs` 核对逐项状态与末尾汇总。失败、错误、忽略、未知状态、零用例、缺失／空／截断报告及计数不一致均阻断检查，不再容错为成功；缺少 Hypium 依赖声明时保留原跳过规则。工具链报告格式变化时会明确失败，应核对新格式后更新解析器。CI 不自动运行需要设备的原生密码套件。
 
-`scripts/hypium-ci.test.cjs` 在隔离临时仓库执行真实 workflow 步骤，覆盖进程失败、零退出但断言失败、旧报告失效及依赖缺省，并检查解析器的失败关闭行为。CI 的 debug 矩阵在执行 Hypium 前运行该回归。无需新增依赖，可运行 `node --test scripts/hypium-ci.test.cjs`；本地也可在设置工具链 `HVIGORW` 后运行 `bash .github/scripts/run-hypium-tests.sh` 复现相同门禁。
+`scripts/hypium-ci.test.cjs` 在隔离临时仓库执行真实 workflow 步骤，用替身 `uname` 覆盖宿主平台，覆盖 Linux 明确跳过、进程失败、零退出但断言失败、旧报告失效及依赖缺省，并检查解析器的失败关闭行为。CI 的 debug 矩阵在执行 Hypium 前运行该回归。无需新增依赖，可运行 `node --test scripts/hypium-ci.test.cjs`；本地也可在设置工具链 `HVIGORW` 后运行 `bash .github/scripts/run-hypium-tests.sh` 复现相同门禁。
 
 ## 原生密码设备测试
 
