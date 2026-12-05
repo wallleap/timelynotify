@@ -25,7 +25,7 @@ function workflowStep() {
 }
 
 /** 临时仓库与假报告均不接触应用库或真实构建输出；路径含空格以验证引用。 */
-function runStep({ result = successful, exitCode = 0, declaration = 'root', stale = false } = {}) {
+function runStep({ result = successful, exitCode = 0, declaration = 'root', stale = false, platform = 'Darwin' } = {}) {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'hypium ci '));
   try {
     fs.mkdirSync(path.join(fixture, '.github/scripts'), { recursive: true });
@@ -40,6 +40,9 @@ function runStep({ result = successful, exitCode = 0, declaration = 'root', stal
     if (stale) {
       fs.mkdirSync(path.dirname(path.join(fixture, reportPath)), { recursive: true });
       fs.writeFileSync(path.join(fixture, reportPath), successful);
+    }
+    if (platform) {
+      fs.writeFileSync(path.join(fixture, 'uname'), `#!/bin/sh\nprintf '%s\\n' ${platform}\n`, { mode: 0o700 });
     }
     const hvigor = path.join(fixture, 'fake hvigor');
     fs.writeFileSync(hvigor, `#!/usr/bin/env node
@@ -57,7 +60,8 @@ process.exit(Number(process.env.FIXTURE_EXIT));
 `, { mode: 0o700 });
     const completed = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', workflowStep()], {
       cwd: fixture, encoding: 'utf8', timeout: 10000,
-      env: { ...process.env, HVIGORW: hvigor, FIXTURE_RESULT: result === null ? 'MISSING' : result,
+      env: { ...process.env, PATH: `${fixture}${path.delimiter}${process.env.PATH}`,
+        HVIGORW: hvigor, FIXTURE_RESULT: result === null ? 'MISSING' : result,
         FIXTURE_EXIT: String(exitCode) }
     });
     assert.ifError(completed.error);
@@ -122,6 +126,13 @@ test('零退出但空报告、无报告或截断报告均失败，不能复用�
     assert.equal(actual.status, 1, actual.output);
     assert.equal(actual.called, true);
   }
+});
+
+test('Linux 平台按官方限制明确跳过，不调用 Hvigor', () => {
+  const result = runStep({ platform: 'Linux' });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.called, false);
+  assert.match(result.output, /暂不支持 Linux/);
 });
 
 test('缺少 Hypium 声明保留跳过，不调用 Hvigor', () => {
