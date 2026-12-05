@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-05T04:55:26Z",
+  "updated_at": "2026-12-05T05:34:21Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "167605160b5704089cfd8169594cf372aad22d854f420ee4bdbb06b6b38e3824",
-      "size": 38971,
-      "normalized_sha256": "167605160b5704089cfd8169594cf372aad22d854f420ee4bdbb06b6b38e3824"
+      "sha256": "33b4d8d155cbc38cc815a10bb975a1ddb4eb56e9b86f8e8fa35ed8289b1c32ed",
+      "size": 39034,
+      "normalized_sha256": "33b4d8d155cbc38cc815a10bb975a1ddb4eb56e9b86f8e8fa35ed8289b1c32ed"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "62719a1d0b001f15c48942425df2bf8dcef0f69f7ee58c38e896abe9488740b6",
-      "size": 73610,
-      "normalized_sha256": "62719a1d0b001f15c48942425df2bf8dcef0f69f7ee58c38e896abe9488740b6"
+      "sha256": "dc9b61fa46881ceba0ed9aa439a61c8f679f32f8beefc0e7f36008360dcdd998",
+      "size": 73840,
+      "normalized_sha256": "dc9b61fa46881ceba0ed9aa439a61c8f679f32f8beefc0e7f36008360dcdd998"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -213,9 +213,9 @@
     },
     "entry/src/main/ets/abilities/EntryAbility.ets": {
       "role": "index",
-      "sha256": "32c85d3b7781da6b031e3367452fc1fef9c425fd8613b9e2e16762484f2fd927",
-      "size": 23458,
-      "normalized_sha256": "32c85d3b7781da6b031e3367452fc1fef9c425fd8613b9e2e16762484f2fd927"
+      "sha256": "e1f524d954eddbe6a81f8cd132879f7839a455709d4d3aff5532fce6cdde0a28",
+      "size": 24292,
+      "normalized_sha256": "e1f524d954eddbe6a81f8cd132879f7839a455709d4d3aff5532fce6cdde0a28"
     },
     "entry/src/main/ets/abilities/EntryBackupAbility.ets": {
       "role": "index",
@@ -519,27 +519,27 @@
     },
     "entry/src/main/ets/pages/Index.ets": {
       "role": "index",
-      "sha256": "80d6c5f177da5a9a670a46aa87c5782326b1e673882588db0ca3fb22c2364611",
-      "size": 15911,
-      "normalized_sha256": "80d6c5f177da5a9a670a46aa87c5782326b1e673882588db0ca3fb22c2364611"
+      "sha256": "41028636ebf30fea729f3195a1d19c6a4a8713061664d29617ce2114ea85f29c",
+      "size": 16544,
+      "normalized_sha256": "41028636ebf30fea729f3195a1d19c6a4a8713061664d29617ce2114ea85f29c"
     },
     "entry/src/main/ets/pages/LocalDocumentPage.ets": {
       "role": "index",
-      "sha256": "d53ad889a57efa6182f0774edd61145c9ec20c268e2b16bc3be2e198900399f1",
-      "size": 20431,
-      "normalized_sha256": "d53ad889a57efa6182f0774edd61145c9ec20c268e2b16bc3be2e198900399f1"
+      "sha256": "4a06894c2022d5cfcc528020f7820d47354962ca2c918340d1551bb4ee93ccf8",
+      "size": 20908,
+      "normalized_sha256": "4a06894c2022d5cfcc528020f7820d47354962ca2c918340d1551bb4ee93ccf8"
     },
     "entry/src/main/ets/pages/PersonalizationSettings.ets": {
       "role": "index",
-      "sha256": "55c3fe2eb08d8c7001f952f3a1272aad9bc6f58927e112f13c08fb9e705864c2",
-      "size": 18326,
-      "normalized_sha256": "55c3fe2eb08d8c7001f952f3a1272aad9bc6f58927e112f13c08fb9e705864c2"
+      "sha256": "a375e13d7e97577cbc3934133479ef2d900a0e60367698853285c1e4668919da",
+      "size": 18790,
+      "normalized_sha256": "a375e13d7e97577cbc3934133479ef2d900a0e60367698853285c1e4668919da"
     },
     "entry/src/main/ets/pages/SharePage.ets": {
       "role": "index",
-      "sha256": "589d23fdec10e62ef08e9639ba4ab46461aec1e22ea5004959f5bcc269e9a930",
-      "size": 16051,
-      "normalized_sha256": "589d23fdec10e62ef08e9639ba4ab46461aec1e22ea5004959f5bcc269e9a930"
+      "sha256": "207ac2dc45ee85ec8fe1c178b9c28fe8df1148c0412afabbf226f9626798d9a0",
+      "size": 16536,
+      "normalized_sha256": "207ac2dc45ee85ec8fe1c178b9c28fe8df1148c0412afabbf226f9626798d9a0"
     },
     "entry/src/main/ets/services/AntiPeepService.ets": {
       "role": "index",
@@ -693,9 +693,9 @@
     },
     "entry/src/main/ets/utils/ImmersiveUtil.ets": {
       "role": "index",
-      "sha256": "d35f67abff8fd16555dbe7f92c4ccc86593470414738d4f6cec5382b6cd0de48",
-      "size": 18124,
-      "normalized_sha256": "d35f67abff8fd16555dbe7f92c4ccc86593470414738d4f6cec5382b6cd0de48"
+      "sha256": "f2a6455441c67b7479748072eb218144dcd31fb3ef229137ce4997a337899a06",
+      "size": 18430,
+      "normalized_sha256": "f2a6455441c67b7479748072eb218144dcd31fb3ef229137ce4997a337899a06"
     },
     "entry/src/main/ets/utils/JwsUtil.ets": {
       "role": "index",
