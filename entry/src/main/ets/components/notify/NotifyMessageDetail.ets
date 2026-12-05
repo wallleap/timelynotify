@@ -766,8 +766,8 @@ export struct NotifyMessageDetail {
       }
       // 原生 Sheet 外壳与内嵌模式分别绘制各自的背景。
       .width('100%').height('100%')
-      // 不裁剪超出 List 边界的内容，使卡片上滚时穿入 MODAL 标题栏下方，供其动态模糊取色。
-      .clip(false)
+      // Sheet 的 MODAL 标题栏需要正文穿入其下方取色；内嵌面板使用普通标题栏，正文必须裁切在内容区内。
+      .clip(!this.inSheet)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).scrollBar(BarState.Off)
       .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
         this.handleDetailScroll(scrollOffset, scrollState);
