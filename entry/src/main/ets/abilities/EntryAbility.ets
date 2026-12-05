@@ -263,15 +263,25 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
-  /** 注册主窗口避让区、尺寸和键盘监听；注册失败只影响动态更新，初始值仍可使用。 */
+  /** 注册主窗口避让区、尺寸和键盘监听；单项失败不影响其余事件继续注册。 */
   private registerWindowEvents(win: window.Window): void {
     try {
       win.on('avoidAreaChange', this.avoidAreaChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注册避让区监听失败：%{public}s', msg);
+    }
+    try {
       win.on('windowSizeChange', this.windowSizeChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注册窗口尺寸监听失败：%{public}s', msg);
+    }
+    try {
       win.on('keyboardHeightChange', this.keyboardHeightChangeCallback);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      hilog.warn(DOMAIN, TAG, '注册主窗口事件监听失败：%{public}s', msg);
+      hilog.warn(DOMAIN, TAG, '注册键盘高度监听失败：%{public}s', msg);
     }
   }
 
@@ -282,11 +292,21 @@ export default class EntryAbility extends UIAbility {
     }
     try {
       this.mainWindow.off('avoidAreaChange', this.avoidAreaChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注销避让区监听失败：%{public}s', msg);
+    }
+    try {
       this.mainWindow.off('windowSizeChange', this.windowSizeChangeCallback);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      hilog.warn(DOMAIN, TAG, '注销窗口尺寸监听失败：%{public}s', msg);
+    }
+    try {
       this.mainWindow.off('keyboardHeightChange', this.keyboardHeightChangeCallback);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      hilog.warn(DOMAIN, TAG, '注销主窗口事件监听失败：%{public}s', msg);
+      hilog.warn(DOMAIN, TAG, '注销键盘高度监听失败：%{public}s', msg);
     }
   }
 

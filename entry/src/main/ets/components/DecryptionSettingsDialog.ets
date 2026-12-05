@@ -91,7 +91,7 @@ export struct DecryptionSettingsDialog {
     return Math.max(150, Math.min(220, availableVp));
   }
 
-  /** 键盘未弹出时沿用原 80% 高度，短窗口键盘态使用压缩像素高度。 */
+  /** 键盘未弹出时沿用原 80% 高度，短窗口键盘态使用压缩后的 vp 高度。 */
   private dialogHeight(): Length {
     return this.isCompactLandscape() ? this.compactDialogHeight() : '80%';
   }
