@@ -10,6 +10,8 @@ export struct NotifyEditActionBar {
   @Prop navBarHeight: number = 0;
   // 底部导航或侧边导航形态下首页传入的底部遮挡；等于手势条高度时表示没有底部 Tab。
   @Prop bottomInset: number = 0;
+  // 手机矮横屏垂直空间紧张，手势指示条上方只保留紧凑间距。
+  @Prop compactLandscape: boolean = false;
   @Prop immersiveLightEnabled: boolean = true;
   onCancel: () => void = () => {};
   onToggleAll: () => void = () => {};
@@ -17,6 +19,9 @@ export struct NotifyEditActionBar {
   onDelete: () => void = () => {};
 
   private actionBarBottomPadding(): number {
+    if (this.compactLandscape) {
+      return this.navBarHeight + 4;
+    }
     if (this.bottomInset <= this.navBarHeight) {
       return this.navBarHeight + 12;
     }

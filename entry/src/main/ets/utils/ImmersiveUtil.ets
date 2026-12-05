@@ -22,7 +22,8 @@ import {
   HdsNavigationTitleBarOptions,
   HdsNavigationTitleBarStyle,
   IconStyleMode,
-  ScrollEffectType
+  ScrollEffectType,
+  TitleSize
 } from '@kit.UIDesignKit';
 // 仅类型导入（import type）：编译期擦除，运行时不会加载 uiMaterial 模块
 import type uiMaterial from '@ohos.arkui.uiMaterial';
@@ -232,7 +233,7 @@ export function getSheetTitleBar(
   return {
     enableComponentSafeArea: true,
     content: {
-      title: { mainTitle: title, subTitle: subtitle },
+      title: { mainTitle: title, subTitle: subtitle, mainTitleSize: TitleSize.TITLE_ML },
       divider: { showType: DividerShowType.OFF },
       menu: {
         value: [{

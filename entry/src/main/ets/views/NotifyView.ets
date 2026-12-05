@@ -445,6 +445,11 @@ export struct NotifyView {
   }
 
   aboutToAppear() {
+    // 手机矮横屏纵向空间紧张，搜索入口默认收成标题栏图标；转回竖屏重建后恢复完整入口。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapsed = true;
+      this.searchCollapseProgress = 1;
+    }
     this.restoreDetailAfterNavigationRebuild();
     // 一多：≥750vp（双栏/三栏形态）时详情切换为右侧内嵌面板，窄屏保持半模态 Sheet
     this.detailInlineListener = this.getUIContext().getMediaQuery().matchMediaSync(DETAIL_INLINE_MEDIA_QUERY);
@@ -558,6 +563,10 @@ export struct NotifyView {
    */
   private updateDetailInlineMode(): void {
     this.detailInlineMode = this.detailInlineWidthMatched || this.foldExpanded;
+  }
+
+  private useCompactSearchEntry(): boolean {
+    return this.compactLandscapeDetailWidthVp > 0;
   }
 
   @Builder
@@ -1845,6 +1854,7 @@ export struct NotifyView {
       exporting: this.exportingSelected,
       navBarHeight: this.navBarHeight,
       bottomInset: this.statusBottomInset,
+      compactLandscape: this.compactLandscapeDetailWidthVp > 0,
       immersiveLightEnabled: this.immersiveLightEnabled,
       onCancel: () => this.exitEditMode(),
       onToggleAll: () => this.toggleAllSelection(),
@@ -1864,6 +1874,7 @@ export struct NotifyView {
       inSheet: !this.detailInlineMode,
       // 内嵌详情会被首页底部导航遮挡；Sheet 浮在导航上层，只避让系统手势区。
       contentBottomInset: this.detailInlineMode ? this.statusBottomInset : this.navBarHeight,
+      compactLandscape: this.compactLandscapeDetailWidthVp > 0,
       detailScroller: this.detailScroller,
       selectionController: this.detailSelectionController,
       onOpenUrl: (url: string) => {
@@ -2768,6 +2779,12 @@ export struct NotifyView {
   private finishSearchExpandAtTop(): void {
     if (!this.searchCollapsed || this.searchActive || this.isEditing || this.searchTransitioning ||
       this.searchCollapseTransitioning) {
+      return;
+    }
+    // 矮横屏不因回到列表顶部恢复长搜索条，始终保持图标入口以保留正文高度。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapseProgress = 1;
+      this.searchCollapseTransitionVisible = false;
       return;
     }
     this.searchCollapseProgress = 0;

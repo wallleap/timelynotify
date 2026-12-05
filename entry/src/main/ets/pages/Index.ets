@@ -32,7 +32,7 @@ const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
 // 手机横屏高度成为主要约束：750vp 已能容纳双栏，矮窗口改用侧栏释放底部空间。
 const COMPACT_LANDSCAPE_MIN_WIDTH: number = 750;
 const COMPACT_LANDSCAPE_MAX_HEIGHT: number = 500;
-const COMPACT_LANDSCAPE_TITLE_TOP_INSET: number = 8;
+const COMPACT_LANDSCAPE_TITLE_TOP_INSET: number = 12;
 const WIDE_SCREEN_MIN_WIDTH: number = 1440;
 
 // 底部 Tab 项定义
