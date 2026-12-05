@@ -110,7 +110,7 @@ struct SharePage {
     .padding({
       left: 8,
       right: 8,
-      top: 16 + this.statusBarHeight,
+      top: 12 + this.statusBarHeight,
       bottom: 12
     })
     // blurStyle 只做模糊不调色 → 必须叠加半透明底色才看得到毛玻璃
@@ -239,12 +239,11 @@ struct SharePage {
   }
 
   /** 独立路由页同样避开横屏左右挖孔，防止网页内容和顶栏按钮被遮挡。 */
-  private pageEdgePadding(includeCompactTopInset: boolean): Padding {
+  private pageEdgePadding(): Padding {
     return {
       left: this.cutoutLeftVp,
       right: this.cutoutRightVp,
-      top: includeCompactTopInset ?
-        getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight) : 0
+      top: getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight)
     };
   }
 
@@ -307,7 +306,7 @@ struct SharePage {
       // Web 本身无 ArkTS Scroller 控制器（NestedScrollInfo.parent 要求 Scroller），
       // 故此处不通过 bindToNestedScrollable 绑定 Web 嵌套滚动；titleBar 原生 systemMaterialEffect
       // 仍可在内容滚入顶栏背面时提供沉浸光感视觉效果
-      .padding(this.pageEdgePadding(true))
+      .padding(this.pageEdgePadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));
@@ -318,7 +317,7 @@ struct SharePage {
         // 顶栏层（上层）：blurStyle + 半透明底色糊住下层 WebView 内容
         this.fallbackTitleBar()
       }
-      .padding(this.pageEdgePadding(false))
+      .padding(this.pageEdgePadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));

@@ -102,7 +102,7 @@ struct PersonalizationSettings {
     .padding({
       left: 12,
       right: 16,
-      top: 16 + this.statusBarHeight,
+      top: 12 + this.statusBarHeight,
       bottom: 12
     })
     .backgroundBlurStyle(resolveBlurStyle('bar')!)
@@ -283,12 +283,11 @@ struct PersonalizationSettings {
   }
 
   /** 横屏左右挖孔只内收交互内容，页面背景仍铺满窗口。 */
-  private pageEdgePadding(includeCompactTopInset: boolean): Padding {
+  private pageEdgePadding(): Padding {
     return {
       left: this.cutoutLeftVp,
       right: this.cutoutRightVp,
-      top: includeCompactTopInset ?
-        getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight) : 0
+      top: getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight)
     };
   }
 
@@ -326,7 +325,7 @@ struct PersonalizationSettings {
       // 强制单栏 Stack：容器 ≥600vp 时 Auto 模式会切 Split（navBar 240vp + 空白内容区），平板必现异常
       .mode(NavigationMode.Stack)
       .bindToScrollable([this.scroller])
-      .padding(this.pageEdgePadding(true))
+      .padding(this.pageEdgePadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));
@@ -339,7 +338,7 @@ struct PersonalizationSettings {
         .width('100%')
         .layoutWeight(1);
       }
-      .padding(this.pageEdgePadding(false))
+      .padding(this.pageEdgePadding())
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.color_bg_page'));

@@ -281,7 +281,7 @@ struct LocalDocumentPage {
         Row().width(32).height(32).hitTestBehavior(HitTestMode.None);
       }
     }
-    .width('100%').padding({ left: 8, right: 8, top: 16 + this.statusBarHeight, bottom: 12 })
+    .width('100%').padding({ left: 8, right: 8, top: 12 + this.statusBarHeight, bottom: 12 })
     .backgroundBlurStyle(resolveBlurStyle('bar')!).backgroundColor($r('app.color.color_bg_glass'))
     .onAreaChange((_old: Area, area: Area) => {
       this.updateTitleBarBottom((area.globalPosition.y as number) + (area.height as number));
@@ -434,12 +434,11 @@ struct LocalDocumentPage {
   }
 
   /** 横屏左右挖孔只内收交互内容，文档背景仍铺满窗口。 */
-  private pageEdgePadding(includeCompactTopInset: boolean): Padding {
+  private pageEdgePadding(): Padding {
     return {
       left: this.cutoutLeftVp,
       right: this.cutoutRightVp,
-      top: includeCompactTopInset ?
-        getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight) : 0
+      top: getCompactLandscapePageTopInset(this.windowWidthVp, this.windowHeightVp, this.statusBarHeight)
     };
   }
 
@@ -484,14 +483,14 @@ struct LocalDocumentPage {
       .mode(NavigationMode.Stack)
       // 原生 Scroll 保留导航绑定，但不启用默认滚动背景；标题显隐由 onDidScroll 单独控制。
       .bindToScrollable([this.scroller])
-      .padding(this.pageEdgePadding(true))
+      .padding(this.pageEdgePadding())
       .width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
     } else {
       Stack({ alignContent: Alignment.Top }) {
         this.documentBody();
         this.fallbackTitleBar();
       }
-      .padding(this.pageEdgePadding(false))
+      .padding(this.pageEdgePadding())
       .width('100%').height('100%').backgroundColor($r('app.color.color_bg_page'));
     }
   }
