@@ -89,6 +89,7 @@ export struct NotifyMessageDetail {
   @Prop contentBottomInset: number = 0;
   // 手机矮横屏垂直空间紧张，固定按钮在手势指示条上方只保留紧凑间距。
   @Prop compactLandscape: boolean = false;
+  @Prop clipToBounds: boolean = false;
   // 滚动控制器由页面持有并传入，供 Sheet 内 HdsNavigation.bindToScrollable 绑定标题栏动态模糊。
   detailScroller: Scroller = new Scroller();
   // 标题、副标题、正文及每条收件箱文字各自绑定控制器，返回只清理当前有效选择。
@@ -772,8 +773,8 @@ export struct NotifyMessageDetail {
       }
       // 原生 Sheet 外壳与内嵌模式分别绘制各自的背景。
       .width('100%').height('100%')
-      // 不裁剪超出 List 边界的内容，使卡片上滚时穿入 MODAL 标题栏下方，供其动态模糊取色。
-      .clip(false)
+      // 材质标题栏不裁剪正文以便滚动取色；普通紧凑标题栏由调用方要求裁切在内容区内。
+      .clip(this.clipToBounds)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).scrollBar(BarState.Off)
       .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
         this.handleDetailScroll(scrollOffset, scrollState);

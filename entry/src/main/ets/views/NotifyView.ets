@@ -1898,6 +1898,7 @@ export struct NotifyView {
       // 内嵌详情会被首页底部导航遮挡；Sheet 浮在导航上层，只避让系统手势区。
       contentBottomInset: this.detailInlineMode ? this.statusBottomInset : this.navBarHeight,
       compactLandscape: this.compactLandscapeDetailWidthVp > 0,
+      clipToBounds: this.useCompactFallbackDetailTitleBar(),
       detailScroller: this.detailScroller,
       selectionController: this.detailSelectionController,
       onOpenUrl: (url: string) => {
@@ -1951,11 +1952,69 @@ export struct NotifyView {
     return this.foldExpanded || this.compactLandscapeDetailWidthVp > 0 ? '100%' : DETAIL_INLINE_PANEL_MAX_WIDTH;
   }
 
+  private useCompactFallbackDetailTitleBar(): boolean {
+    return this.detailInlineMode && this.compactLandscapeDetailWidthVp > 0 &&
+      !hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded);
+  }
+
+  private closeDetail(): void {
+    this.detailSelectionController.clearSelection();
+    this.showDetail = false;
+  }
+
+  @Builder
+  compactFallbackDetailContent() {
+    Column() {
+      Row() {
+        Text($r('app.string.notify_detail_title'))
+          .fontSize(24)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.color_text_primary'))
+          .lineHeight(32)
+          .halfLeading(true)
+          .baselineOffset(-1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1);
+        Row() {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(18)
+            .fontColor([$r('app.color.color_text_primary')]);
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(20)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .backgroundColor($r('app.color.color_bg_badge'))
+        .onClick(() => this.closeDetail());
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 10, bottom: 8 })
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor($r('app.color.color_bg_surface_muted'));
+
+      Column() {
+        this.detailContent();
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .clip(true);
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.color_bg_page'));
+  }
+
   @Builder
   inlineDetailPanel() {
     Column() {
-      // 内嵌详情与 Sheet 共用 MODAL 标题栏，滚动正文穿入标题栏下方形成一致的材质效果。
-      this.detailBuilder();
+      // 沉浸路径沿用 HDS 材质标题栏；矮横屏降级路径使用可控间距的紧凑标题栏。
+      if (this.useCompactFallbackDetailTitleBar()) {
+        this.compactFallbackDetailContent();
+      } else {
+        this.detailBuilder();
+      }
     }
     // 普通分栏取父级内容区 45%；手机矮横屏改按整块屏幕半宽，折叠展开仍保留父级对半布局。
     .width(this.inlineDetailPanelWidth())
@@ -1988,8 +2047,7 @@ export struct NotifyView {
       this.detailContent();
     }
     .titleBar(getSheetTitleBar($r('app.string.notify_detail_title'), () => {
-      this.detailSelectionController.clearSelection();
-      this.showDetail = false;
+      this.closeDetail();
     }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)))
     .hideBackButton(true)
     // Sheet 使用 MODAL；内嵌详情是并列窗格，改用 MINI 与首页一级标题保持同一高度和基线。
