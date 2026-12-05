@@ -199,7 +199,10 @@ struct Index {
       //（通知 Tab 的详情面板由 NotifyView 内部再分栏，贴最右侧）
       Column() {
         if (this.currentIndex === 0) {
-          NotifyView({ statusBottomInset: this.navBarHeight });
+          NotifyView({
+            statusBottomInset: this.navBarHeight,
+            compactLandscapeDetailWidthVp: this.compactLandscapeDetailWidth()
+          });
         } else if (this.currentIndex === 1) {
           ServerView()
         } else {
@@ -322,6 +325,14 @@ struct Index {
   /** 手机横屏隐藏状态栏后仍保留一级标题的上边距，避免标题贴近圆角屏幕边缘。 */
   private compactLandscapeTopInset(): number {
     return this.isCompactLandscape() && this.statusBarHeight === 0 ? COMPACT_LANDSCAPE_TITLE_TOP_INSET : 0;
+  }
+
+  /** 矮横屏分栏边界按整块屏幕半宽；右侧挖孔预留条从详情半宽内扣除。 */
+  private compactLandscapeDetailWidth(): number {
+    if (!this.isCompactLandscape()) {
+      return 0;
+    }
+    return Math.max(0, this.windowWidthVp / 2 - this.cutoutRightVp);
   }
 
   build() {

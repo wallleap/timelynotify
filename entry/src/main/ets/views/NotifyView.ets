@@ -177,6 +177,8 @@ const SEARCH_BOTTOM_SMOOTH_RANGE: number = 5;
 export struct NotifyView {
   // 主页按底部或侧边导航形态传入状态视图的底部遮挡。
   @Prop statusBottomInset: number = 0;
+  // 手机矮横屏由主页按整块屏幕算出详情半宽；0 表示沿用普通分栏比例。
+  @Prop compactLandscapeDetailWidthVp: number = 0;
   @State title: string = '';
   // 智感握姿只控制操作区布局，首次或能力不可用时默认在右侧。
   @State holdingLeft: boolean = false;
@@ -1900,15 +1902,29 @@ export struct NotifyView {
    * 一多双栏/三栏形态的内嵌详情面板：固定宽贴右侧，左边主内容靠左占剩余宽度。
    * 标题栏避让状态栏并承载标题与关闭按钮，正文与 Sheet 形态共用 detailContent。
    */
+  private inlineDetailPanelWidth(): Length {
+    if (this.foldExpanded) {
+      return '50%';
+    }
+    if (this.compactLandscapeDetailWidthVp > 0) {
+      return this.compactLandscapeDetailWidthVp;
+    }
+    return '45%';
+  }
+
+  private inlineDetailPanelMaxWidth(): Length {
+    return this.foldExpanded || this.compactLandscapeDetailWidthVp > 0 ? '100%' : DETAIL_INLINE_PANEL_MAX_WIDTH;
+  }
+
   @Builder
   inlineDetailPanel() {
     Column() {
       // 内嵌详情与 Sheet 共用 MODAL 标题栏，滚动正文穿入标题栏下方形成一致的材质效果。
       this.detailBuilder();
     }
-    // 45% 以面板父级实际内容区为基准；maxWidth 只限制普通分栏，折叠展开仍保留对半布局。
-    .width(this.foldExpanded ? '50%' : '45%')
-    .constraintSize({ maxWidth: this.foldExpanded ? '100%' : DETAIL_INLINE_PANEL_MAX_WIDTH })
+    // 普通分栏取父级内容区 45%；手机矮横屏改按整块屏幕半宽，折叠展开仍保留父级对半布局。
+    .width(this.inlineDetailPanelWidth())
+    .constraintSize({ maxWidth: this.inlineDetailPanelMaxWidth() })
     .height('100%')
     .backgroundColor($r('app.color.color_bg_page'))
     .border({ width: { left: 1 }, color: { left: $r('app.color.color_border_subtle') } });
