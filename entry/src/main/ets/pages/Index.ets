@@ -20,6 +20,12 @@ import {
 import { NotifySyncService } from '../services/NotifySyncService';
 import { AntiPeepService } from '../services/AntiPeepService';
 
+// 重叠式导航栏高度用于通知状态的可见区域避让。
+const STANDARD_TAB_BAR_HEIGHT: number = 56;
+const FLOATING_TAB_BAR_HEIGHT: number = 64;
+// 无导航指示条时对应悬浮导航栏的 padding_level8 底距。
+const FLOATING_TAB_BAR_DEFAULT_MARGIN: number = 16;
+
 // 底部 Tab 项定义
 interface TabItem {
   title: string | Resource;
@@ -105,9 +111,9 @@ struct Index {
   }
 
   @Builder
-  tabsContent() {
+  tabsContent(bottomInset: number) {
     TabContent() {
-      NotifyView()
+      NotifyView({ statusBottomInset: bottomInset });
     }
     .tabBar(this.tabBuilder(this.tabs[0], 0));
 
@@ -176,7 +182,7 @@ struct Index {
       //（通知 Tab 的详情面板由 NotifyView 内部再分栏，贴最右侧）
       Column() {
         if (this.currentIndex === 0) {
-          NotifyView()
+          NotifyView({ statusBottomInset: this.navBarHeight });
         } else if (this.currentIndex === 1) {
           ServerView()
         } else {
@@ -293,7 +299,8 @@ struct Index {
       // ─── API 26+: HdsTabs 悬浮胶囊 + systemMaterialEffect 沉浸光感 ───
       Column() {
         HdsTabs({ controller: this.hdsController }) {
-          this.tabsContent();
+          this.tabsContent(FLOATING_TAB_BAR_HEIGHT +
+            (this.navBarHeight > 0 ? this.navBarHeight : FLOATING_TAB_BAR_DEFAULT_MARGIN));
         }
         // 语言切换整树重建后恢复用户所在 Tab（HdsTabs 不接受 index 初始值，重建默认回第一项）
         .onAppear(() => {
@@ -332,11 +339,11 @@ struct Index {
       // ─── API < 26: 标准 Tabs + 自定义顶栏（barBackgroundBlurStyle 降级）───
       Column() {
         Tabs({ barPosition: BarPosition.End, index: this.currentIndex }) {
-          this.tabsContent();
+          this.tabsContent(STANDARD_TAB_BAR_HEIGHT + this.navBarHeight);
         }
         .barMode(BarMode.Fixed)
         .barWidth('100%')
-        .barHeight(56 + this.navBarHeight)
+        .barHeight(STANDARD_TAB_BAR_HEIGHT + this.navBarHeight)
         .animationDuration(300)
         .barOverlap(true)
         .barBackgroundBlurStyle(resolveBlurStyle('bar')!)

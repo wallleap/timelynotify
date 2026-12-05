@@ -20,14 +20,16 @@ import { DeviceRegisterService } from '../services/DeviceRegisterService';
 import {
   getDialogBackgroundOptions,
   getDialogMaterial,
-  getEnabledSystemMaterial,
+  getSheetTitleBar,
+  hasSheetMaterial,
   IMMERSIVE_GROUP_TOGGLE_MODIFIER,
   IMMERSIVE_SEARCH_TITLE_MODIFIER,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   KEY_MATERIAL_LOADED,
   resolveBlurStyle,
   shouldUseLoadedMaterialStyle,
-  shouldUseSystemMaterialPath
+  shouldUseSystemMaterialPath,
+  withSheetAppearance
 } from '../utils/ImmersiveUtil';
 import {
   hdsMaterial,
@@ -170,6 +172,8 @@ const SEARCH_BOTTOM_SMOOTH_RANGE: number = 5;
 // 通知页 - 展示接收到的 HTTP 推送消息列表
 @Component
 export struct NotifyView {
+  // 主页按底部或侧边导航形态传入状态视图的底部遮挡。
+  @Prop statusBottomInset: number = 0;
   @State title: string = '';
   // 智感握姿只控制操作区布局，首次或能力不可用时默认在右侧。
   @State holdingLeft: boolean = false;
@@ -293,6 +297,8 @@ export struct NotifyView {
   @State fallbackTitleBarBottom: number = -1;
   @State fallbackSearchBarBottom: number = -1;
   @State listTop: number = -1;
+  // 状态页没有 List 节点，从 Refresh 容器读取自己的起点。
+  @State private statusViewportTop: number = 0;
   // 「跳到底部」浮动按钮显隐：上滑离开首屏时显示，下滑、在首屏或到达底部时隐藏。
   @State showScrollToBottom: boolean = false;
   // 搜索层独立维护显隐，隐藏的普通列表回调不能改变当前搜索按钮。
@@ -1612,29 +1618,8 @@ export struct NotifyView {
         .bindToScrollable([this.searchActive && !this.searchTransitioning ? this.searchScroller : this.scroller])
         .width('100%')
         .height('100%')
-        .bindSheet(this.showDetail && !this.detailInlineMode, this.detailBuilder(), {
-          height: SheetSize.LARGE,
-          preferType: SheetType.BOTTOM,
-          // 标题与关闭按钮由 Sheet 内 HdsNavigation 的 MODAL 标题栏承载，以支持内容上滚时的动态模糊。
-          showClose: false,
-          enableFloatingDragBar: true,
-          // 降级时减轻遮罩，让轻量模糊背板下的列表层次更可辨；正文 List 保持实色。
-          maskColor: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-            ? undefined : '#33000000',
-          backgroundColor: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-            ? Color.Transparent : $r('app.color.color_bg_sheet_blur'),
-          blurStyle: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-            ? undefined : BlurStyle.COMPONENT_ULTRA_THIN,
-          systemMaterial: getEnabledSystemMaterial('sheet', this.immersiveLightEnabled),
-          onWillDismiss: (action: DismissSheetAction) => this.handleDetailDismiss(action),
-          onDisappear: () => {
-            // 内嵌面板形态下 Sheet 因断点切换被编程式关闭时不清选中，
-            // 让详情无缝过渡为右侧内嵌面板继续展示
-            if (!this.detailInlineMode) {
-              this.showDetail = false;
-            }
-          }
-        })
+        .bindSheet(this.showDetail && !this.detailInlineMode, this.detailBuilder(),
+          this.detailSheetOptions())
         .backgroundColor($r('app.color.color_bg_page'));
 
         if (this.serverErrorBanner.length > 0) {
@@ -1718,29 +1703,8 @@ export struct NotifyView {
           this.searchViewportWidth = width;
         }
       })
-      .bindSheet(this.showDetail && !this.detailInlineMode, this.detailBuilder(), {
-        height: SheetSize.LARGE,
-        preferType: SheetType.BOTTOM,
-        // 标题与关闭按钮由 Sheet 内 HdsNavigation 的 MODAL 标题栏承载，以支持内容上滚时的动态模糊。
-        showClose: false,
-        enableFloatingDragBar: true,
-        // 两种导航布局共用同一降级效果。
-        maskColor: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-          ? undefined : '#33000000',
-        backgroundColor: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-          ? Color.Transparent : $r('app.color.color_bg_sheet_blur'),
-        blurStyle: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-          ? undefined : BlurStyle.COMPONENT_ULTRA_THIN,
-        systemMaterial: getEnabledSystemMaterial('sheet', this.immersiveLightEnabled),
-        onWillDismiss: (action: DismissSheetAction) => this.handleDetailDismiss(action),
-        onDisappear: () => {
-          // 内嵌面板形态下 Sheet 因断点切换被编程式关闭时不清选中，
-          // 让详情无缝过渡为右侧内嵌面板继续展示
-          if (!this.detailInlineMode) {
-            this.showDetail = false;
-          }
-        }
-      })
+      .bindSheet(this.showDetail && !this.detailInlineMode, this.detailBuilder(),
+        this.detailSheetOptions())
       .backgroundColor($r('app.color.color_bg_page'));
     }
   }
@@ -1845,7 +1809,10 @@ export struct NotifyView {
   detailContent() {
     NotifyMessageDetail({
       message: this.selectedMessage,
-      useImmersiveMaterial: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded),
+      useImmersiveMaterial: this.detailInlineMode ?
+        shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded) :
+        hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded),
+      inSheet: !this.detailInlineMode,
       detailScroller: this.detailScroller,
       selectionController: this.detailSelectionController,
       onOpenUrl: (url: string) => {
@@ -1922,90 +1889,37 @@ export struct NotifyView {
     .border({ width: { left: 1 }, color: { left: $r('app.color.color_border_subtle') } });
   }
 
-  /**
-   * 详情 Sheet 内容：HdsNavigation 使用 MODAL（半模态）标题栏承载标题与关闭按钮，
-   * bindToScrollable 绑定内部 List 后，内容上滚穿入标题栏区域即呈现动态模糊。
-   * 沉浸分支：渐变模糊 + 自适应系统材质；降级分支：通用模糊背板。
-   */
+  /** 两种首页布局共用详情 Sheet 配置，跨断点时保留已打开的通知。 */
+  private detailSheetOptions(): SheetOptions {
+    return withSheetAppearance({
+      height: SheetSize.LARGE,
+      preferType: SheetType.BOTTOM,
+      showClose: false,
+      enableFloatingDragBar: true,
+      onWillDismiss: (action: DismissSheetAction) => this.handleDetailDismiss(action),
+      onDisappear: () => {
+        if (!this.detailInlineMode) {
+          this.showDetail = false;
+        }
+      }
+    }, this.immersiveLightEnabled, this.immersiveMaterialLoaded);
+  }
+
+  /** MODAL 标题栏绑定正文 List，跟随列表滚动呈现渐变模糊。 */
   @Builder
   detailBuilder() {
-    if (shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)) {
-      HdsNavigation() {
-        this.detailContent();
-      }
-      .titleBar({
-        enableComponentSafeArea: true,
-        content: {
-          title: { mainTitle: $r('app.string.notify_detail_title') },
-          menu: {
-            value: [
-              {
-                content: {
-                  icon: $r('sys.symbol.xmark'),
-                  type: IconStyleMode.SMALL,
-                  action: (): void => {
-                    this.showDetail = false;
-                  }
-                }
-              }
-            ]
-          }
-        },
-        style: {
-          scrollEffectOpts: {
-            enableScrollEffect: true,
-            scrollEffectType: ScrollEffectType.GRADIENT_BLUR
-          },
-          systemMaterialEffect: {
-            materialType: hdsMaterial.MaterialType.ADAPTIVE,
-            materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-          }
-        }
-      })
-      .hideBackButton(true)
-      .titleMode(HdsNavigationTitleMode.MODAL)
-      // 强制单栏 Stack，防止 600~750vp 宽的 Sheet 内 Auto 模式切 Split
-      .mode(NavigationMode.Stack)
-      .bindToScrollable([this.detailScroller])
-      .width('100%')
-      .height('100%');
-    } else {
-      HdsNavigation() {
-        this.detailContent();
-      }
-      .titleBar({
-        enableComponentSafeArea: true,
-        content: {
-          title: { mainTitle: $r('app.string.notify_detail_title') },
-          menu: {
-            value: [
-              {
-                content: {
-                  icon: $r('sys.symbol.xmark'),
-                  type: IconStyleMode.SMALL,
-                  action: (): void => {
-                    this.showDetail = false;
-                  }
-                }
-              }
-            ]
-          }
-        },
-        style: {
-          scrollEffectOpts: {
-            enableScrollEffect: true,
-            scrollEffectType: ScrollEffectType.COMMON_BLUR
-          }
-        }
-      })
-      .hideBackButton(true)
-      .titleMode(HdsNavigationTitleMode.MODAL)
-      // 强制单栏 Stack，防止 600~750vp 宽的 Sheet 内 Auto 模式切 Split
-      .mode(NavigationMode.Stack)
-      .bindToScrollable([this.detailScroller])
-      .width('100%')
-      .height('100%');
+    HdsNavigation() {
+      this.detailContent();
     }
+    .titleBar(getSheetTitleBar($r('app.string.notify_detail_title'), () => {
+      this.showDetail = false;
+    }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)))
+    .hideBackButton(true)
+    .titleMode(HdsNavigationTitleMode.MODAL)
+    .mode(NavigationMode.Stack)
+    .bindToScrollable([this.detailScroller])
+    .width('100%')
+    .height('100%');
   }
 
   /**
@@ -2082,20 +1996,20 @@ export struct NotifyView {
   }
 
   /** 降级搜索态按搜索栏底边计算避让，避免继续沿用隐藏标题栏的高度。 */
-  private getFallbackActiveSearchInset(): number {
+  private getFallbackActiveSearchInset(contentTop: number = this.listTop): number {
     // 搜索态的普通标题栏不可见，优先使用搜索框实测底边；首次布局前使用相同的目标位置。
     const searchBottom: number = this.fallbackSearchBarBottom >= 0 ? this.fallbackSearchBarBottom :
       this.statusBarHeight + 13 + SEARCH_BAR_HEIGHT;
-    return Math.max(0, searchBottom - Math.max(0, this.listTop)) + SEARCH_BAR_GAP;
+    return Math.max(0, searchBottom - Math.max(0, contentTop)) + SEARCH_BAR_GAP;
   }
 
   /** Banner 覆盖列表时，为首项和下拉刷新指示器预留实际遮挡高度。 */
-  private getListTopInset(): number {
+  private getListTopInset(contentTop: number = this.listTop): number {
     const fallbackActiveSearch: boolean = this.searchActive &&
       !shouldUseSystemMaterialPath(this.immersiveLightEnabled);
-    const titleInset: number = fallbackActiveSearch ? this.getFallbackActiveSearchInset() :
-      this.fallbackTitleBarBottom >= 0 && this.listTop >= 0
-      ? Math.max(0, this.fallbackTitleBarBottom - this.listTop) : 0;
+    const titleInset: number = fallbackActiveSearch ? this.getFallbackActiveSearchInset(contentTop) :
+      this.fallbackTitleBarBottom >= 0 && contentTop >= 0
+      ? Math.max(0, this.fallbackTitleBarBottom - contentTop) : 0;
     const searchInset: number = fallbackActiveSearch || this.isEditing ||
       shouldUseSystemMaterialPath(this.immersiveLightEnabled) ? 0 :
       SEARCH_BAR_GAP + SEARCH_BAR_HEIGHT + SEARCH_BAR_BOTTOM_GAP;
@@ -2492,20 +2406,32 @@ export struct NotifyView {
       .width('100%');
   }
 
+  /** 所有无消息状态使用同一段可见高度，避开标题覆盖和底部导航。 */
+  @Builder
+  private notifyStatus(mode: string) {
+    NotifyContentState({
+      mode: mode,
+      errorMsg: this.errorMsg,
+      topInset: this.getListTopInset(this.statusViewportTop),
+      bottomInset: this.statusBottomInset,
+      onRetry: () => this.loadMessages(true)
+    });
+  }
+
   /** 通知列表与下拉刷新的公共内容层；由外层决定 Banner 是流式还是固定展示。 */
   @Builder
   private refreshListContent() {
     Refresh({ refreshing: this.refreshing, builder: this.refreshHeaderBuilder() }) {
       if (this.needGuideToConfig()) {
-        NotifyContentState({ mode: 'guide' });
+        this.notifyStatus('guide');
       } else if (this.loading && this.messages.length === 0) {
-        NotifyContentState({ mode: 'loading' });
+        this.notifyStatus('loading');
       } else if (this.errorMsg.length > 0 && this.messages.length === 0) {
-        NotifyContentState({ mode: 'error', errorMsg: this.errorMsg, onRetry: () => this.loadMessages(true) });
+        this.notifyStatus('error');
       } else if (this.syncing && this.messages.length === 0) {
-        NotifyContentState({ mode: 'connecting' });
+        this.notifyStatus('connecting');
       } else if (this.messages.length === 0) {
-        NotifyContentState({ mode: 'empty' });
+        this.notifyStatus('empty');
       } else {
         this.listView();
       }
@@ -2513,6 +2439,12 @@ export struct NotifyView {
     .clip(false)
     .width('100%')
     .layoutWeight(1)
+    .onAreaChange((_old: Area, area: Area) => {
+      const top = area.globalPosition.y as number;
+      if (top !== this.statusViewportTop) {
+        this.statusViewportTop = top;
+      }
+    })
     .onStateChange((state: RefreshStatus) => {
       // 同步刷新状态给自定义指示器，控制其显隐。
       this.refreshState = state === RefreshStatus.Done ? RefreshStatus.Inactive : state;

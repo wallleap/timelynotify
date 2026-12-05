@@ -8,6 +8,9 @@ import showToast from '../showToast';
 export struct NotifyContentState {
   @Prop mode: string = 'empty';
   @Prop errorMsg: string = '';
+  // 保留全高的手势区域，只从居中范围扣除覆盖部分。
+  @Prop topInset: number = 0;
+  @Prop bottomInset: number = 0;
   // 同步各空状态实例的确认结果，旧读取不能覆盖同一会话中刚完成的确认。
   @StorageLink(PreferencesUtil.KEY_FIRST_USE_GUIDE_ACKNOWLEDGED) private guideAcknowledged: boolean = false;
   @State private guidePreferenceLoaded: boolean = false;
@@ -28,26 +31,32 @@ export struct NotifyContentState {
   }
 
   build() {
-    if (this.shouldShowFirstUseGuide()) {
-      // 较小的可用区域允许整体滚动，保证指南按钮和错误重试都可见。
-      Scroll() {
-        Column({ space: 24 }) {
+    Scroll() {
+      Column({ space: 24 }) {
+        if (this.shouldShowFirstUseGuide()) {
           this.firstUseGuide();
           if (this.mode !== 'empty') {
             this.contentStatus();
           }
+        } else {
+          this.contentStatus();
         }
-        .width('100%')
-        .constraintSize({ minHeight: '100%' })
-        .padding({ top: 24, bottom: 24 })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center);
-      }.width('100%').height('100%').scrollBar(BarState.Off);
-    } else {
-      Column() {
-        this.contentStatus();
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center);
+      }
+      .width('100%')
+      .constraintSize({ minHeight: '100%' })
+      .padding({
+        top: this.topInset + (this.shouldShowFirstUseGuide() ? 24 : 0),
+        bottom: this.bottomInset + (this.shouldShowFirstUseGuide() ? 24 : 0)
+      })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center);
     }
+    .width('100%')
+    .height('100%')
+    // 短状态上滑也有回弹，触顶后的下拉继续交给外层 Refresh。
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+    .nestedScroll({ scrollForward: NestedScrollMode.SELF_ONLY, scrollBackward: NestedScrollMode.SELF_FIRST })
+    .scrollBar(BarState.Off);
   }
 
   /** 本地加载结束后再显示新手提示，已有通知的用户不因初始化空快照闪现欢迎文案。 */

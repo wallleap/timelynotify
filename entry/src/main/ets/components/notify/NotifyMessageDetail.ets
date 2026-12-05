@@ -85,6 +85,8 @@ export struct NotifyMessageDetail {
   @StorageProp('navBarHeight') navBarHeight: number = 0;
   @Prop @Watch('resetTextSelection') message: NotifyMessage | null = null;
   @Prop useImmersiveMaterial: boolean = false;
+  // Sheet 由原生容器绘制外壳，正文列表保持透明。
+  @Prop inSheet: boolean = false;
   // 滚动控制器由页面持有并传入，供 Sheet 内 HdsNavigation.bindToScrollable 绑定标题栏动态模糊。
   detailScroller: Scroller = new Scroller();
   // 标题、副标题、正文及每条收件箱文字各自绑定控制器，返回只清理当前有效选择。
@@ -739,7 +741,7 @@ export struct NotifyMessageDetail {
             // 仅详情 Sheet 的材质模式透出底层光感；普通模式维持实色卡片。
             .width('100%').borderRadius(20).clip(true)
             .backgroundColor(this.useImmersiveMaterial ? $r('app.color.color_bg_surface_glass') :
-              $r('app.color.color_bg_surface'))
+              (this.inSheet ? $r('app.color.color_bg_surface_muted') : $r('app.color.color_bg_surface')))
             .border({ width: 1, color: $r('app.color.color_border_subtle') })
             // 临时显示只解除视觉模糊；保护期内继续禁用内容操作和朗读。
             .enabled(!this.antiPeepBlur)
@@ -762,11 +764,11 @@ export struct NotifyMessageDetail {
         .width('100%').padding({ left: DETAIL_EDGE_SPACING, right: DETAIL_EDGE_SPACING, top: 10,
           bottom: DETAIL_BOTTOM_SPACING + this.navBarHeight + DETAIL_DELETE_BUTTON_HEIGHT + DETAIL_EDGE_SPACING });
       }
-      // Sheet 的系统材质绘制在内容后方；仅材质模式让外层透出。
+      // 原生 Sheet 外壳与内嵌模式分别绘制各自的背景。
       .width('100%').height('100%')
       // 不裁剪超出 List 边界的内容，使卡片上滚时穿入 MODAL 标题栏下方，供其动态模糊取色。
       .clip(false)
-      .edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true }).scrollBar(BarState.Off)
       .onDidScroll((scrollOffset: number, scrollState: ScrollState) => {
         this.handleDetailScroll(scrollOffset, scrollState);
       })
@@ -776,7 +778,7 @@ export struct NotifyMessageDetail {
       })
       // 内容区域只滚动自身；内容不足一屏时不将滑动手势交给 Sheet。
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_ONLY, scrollBackward: NestedScrollMode.SELF_ONLY })
-      .backgroundColor(this.useImmersiveMaterial ? Color.Transparent : $r('app.color.color_bg_page'));
+      .backgroundColor(this.inSheet || this.useImmersiveMaterial ? Color.Transparent : $r('app.color.color_bg_page'));
 
       if (this.message && this.actionsVisible) {
         this.bottomActions();

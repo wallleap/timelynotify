@@ -249,6 +249,8 @@ export struct NotifyMessageList {
     .padding({ left: LIST_EDGE_SPACING, right: LIST_EDGE_SPACING })
     .align(Alignment.Top)
     .clip(false)
+    // 不足一屏也给手势回弹反馈。
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .onAreaChange((_old: Area, area: Area) => {
       this.onListTopChange(area.globalPosition.y as number);
     })

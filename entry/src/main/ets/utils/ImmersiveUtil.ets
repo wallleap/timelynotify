@@ -16,6 +16,14 @@
  */
 
 import { deviceInfo } from '@kit.BasicServicesKit';
+import {
+  DividerShowType,
+  hdsMaterial,
+  HdsNavigationTitleBarOptions,
+  HdsNavigationTitleBarStyle,
+  IconStyleMode,
+  ScrollEffectType
+} from '@kit.UIDesignKit';
 // 仅类型导入（import type）：编译期擦除，运行时不会加载 uiMaterial 模块
 import type uiMaterial from '@ohos.arkui.uiMaterial';
 
@@ -127,18 +135,23 @@ export function ensureImmersiveMaterial(): Promise<void> {
           interactive: true,
           lightEffect: actionLightEffect
         });
-        // Sheet 与弹窗背板使用同一级别，兼顾下层透出与正文可读性。
-        materialCache['sheet'] = new mod.ImmersiveMaterial({ style: mod.ImmersiveStyle.THICK });
         materialCache['toast'] = new mod.ImmersiveMaterial({ style: mod.ImmersiveStyle.ULTRA_THIN });
-        // 弹窗包含 CustomDialog 与系统确认框，和 Sheet 共用材质等级。
+        // 弹窗包含 CustomDialog 与系统确认框。
         materialCache['dialog'] = new mod.ImmersiveMaterial({ style: mod.ImmersiveStyle.THICK });
         // 菜单（bindMenu/Menu）：挂在 ContextMenuOptions.systemMaterial（MenuOptions 继承），
         // 不是 Menu 组件通用属性。
         materialCache['menu'] = new mod.ImmersiveMaterial({ style: mod.ImmersiveStyle.ULTRA_THIN });
-        // 设备能力诊断：部分设备（典型为 SMOOTH 低算力模拟器）isImmersiveMaterialSupported=false，
-        // 官方明确此时 systemMaterial「can be set but has no effect」。该结果仅作诊断；
-        // 实际渲染统一以 API、用户开关及材质实例是否已创建为准。
-        let supported: boolean = true;
+        // Sheet 与其它表面一样交由系统渲染，设备能力查询仅用于诊断。
+        try {
+          materialCache['sheet'] = new mod.ImmersiveMaterial({
+            style: mod.ImmersiveStyle.THICK,
+            applyShadow: true,
+            interactive: true
+          });
+        } catch (e) {
+          console.warn('[ImmersiveUtil] Sheet 材质创建失败，使用主题底色');
+        }
+        let supported: boolean | undefined = undefined;
         let level: number = -1;
         try {
           if (typeof mod.isImmersiveMaterialSupported === 'function') {
@@ -148,10 +161,10 @@ export function ensureImmersiveMaterial(): Promise<void> {
             level = mod.getGlobalMaterialLevel();
           }
         } catch (e) {
-          console.warn(`[ImmersiveUtil] 材质能力查询失败，按支持处理: ${JSON.stringify(e)}`);
+          console.warn(`[ImmersiveUtil] 材质能力诊断失败: ${JSON.stringify(e)}`);
         }
         console.info(`[ImmersiveUtil] materialLevel=${level} supported=${supported} sdk=${CURRENT_SDK_VERSION}`);
-        // 实例已全部预创建；系统决定实际材质效果，组件只订阅此加载信号。
+        // 组件订阅加载信号；Sheet 还需检查独立的材质实例。
         AppStorage.setOrCreate(KEY_MATERIAL_LOADED, true);
       } catch (err) {
         console.warn(`[ImmersiveUtil] ImmersiveMaterial 实例创建失败，降级 blur: ${JSON.stringify(err)}`);
@@ -174,6 +187,72 @@ export function getEnabledSystemMaterial(
     return undefined;
   }
   return materialCache[surface];
+}
+
+/** Sheet 的标题栏与外壳使用同一份材质可用性判断。 */
+export function hasSheetMaterial(enabled: boolean, loaded: boolean): boolean {
+  return loaded && getEnabledSystemMaterial('sheet', enabled) !== undefined;
+}
+
+/** 光感外壳只设材质，降级外壳用亮暗主题表面色。 */
+export function withSheetAppearance(options: SheetOptions, enabled: boolean, loaded: boolean): SheetOptions {
+  if (deviceInfo.apiAvailable('26.0.0')) {
+    const material = loaded ? getEnabledSystemMaterial('sheet', enabled) : undefined;
+    if (material !== undefined) {
+      options.systemMaterial = material;
+      return options;
+    }
+  }
+  options.backgroundColor = $r('app.color.color_bg_surface');
+  options.maskColor = '#33000000';
+  return options;
+}
+
+/** MODAL 标题及关闭按钮随实际正文 Scroller 启用渐变模糊。 */
+export function getSheetTitleBar(
+  title: ResourceStr, close: () => void, immersive: boolean, subtitle?: ResourceStr
+): HdsNavigationTitleBarOptions {
+  const materialTypes = immersive ? hdsMaterial.getSystemMaterialTypes() : [];
+  // 渐变模糊默认过渡会改变前景色；Sheet 始终沿用应用主题的标题与关闭图标颜色。
+  const foreground: HdsNavigationTitleBarStyle = {
+    contentStyle: {
+      titleStyle: {
+        mainTitleColor: $r('app.color.color_text_primary'),
+        subTitleColor: $r('app.color.color_text_secondary')
+      },
+      menuStyle: { iconColor: $r('app.color.color_text_primary') }
+    }
+  };
+  return {
+    enableComponentSafeArea: true,
+    content: {
+      title: { mainTitle: title, subTitle: subtitle },
+      divider: { showType: DividerShowType.OFF },
+      menu: {
+        value: [{
+          content: {
+            icon: $r('sys.symbol.xmark'),
+            label: $r('app.string.common_close'),
+            type: IconStyleMode.SMALL,
+            action: close
+          }
+        }]
+      }
+    },
+    style: {
+      originalStyle: foreground,
+      scrollEffectStyle: foreground,
+      scrollEffectOpts: {
+        enableScrollEffect: true,
+        scrollEffectType: immersive ? ScrollEffectType.IMMERSIVE_GRADIENT_BLUR : ScrollEffectType.COMMON_BLUR
+      },
+      systemMaterialEffect: {
+        materialType: immersive ? (materialTypes.includes(hdsMaterial.MaterialType.IMMERSIVE) ?
+          hdsMaterial.MaterialType.IMMERSIVE : hdsMaterial.MaterialType.ADAPTIVE) : hdsMaterial.MaterialType.NONE,
+        materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+      }
+    }
+  };
 }
 
 /**

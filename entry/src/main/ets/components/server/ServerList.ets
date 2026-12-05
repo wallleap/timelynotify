@@ -1,5 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { ServerEntry } from '../../model/ServerEntry';
 import { ServerManager } from '../../services/ServerManager';
 import { DeviceRegisterService } from '../../services/DeviceRegisterService';
@@ -19,11 +20,13 @@ import { DOMAIN, KEY_HOME_TAB_INDEX, KEY_NOTIFY_REFRESH_SIGNAL } from '../../com
 import {
   getDialogBackgroundOptions,
   getDialogMaterial,
-  getEnabledSystemMaterial,
+  getSheetTitleBar,
+  hasSheetMaterial,
   KEY_IMMERSIVE_LIGHT_ENABLED,
   KEY_MATERIAL_LOADED,
-  shouldUseLoadedMaterialStyle,
-  shouldUseSystemMaterialPath
+  KEY_NAV_BAR_HEIGHT,
+  shouldUseSystemMaterialPath,
+  withSheetAppearance
 } from '../../utils/ImmersiveUtil';
 
 const TAG: string = 'ServerList';
@@ -45,7 +48,7 @@ function extractHost(url: string): string {
 // 服务器列表组件（仅展示列表 + 切换/删除/操作菜单，不含添加表单与 viewAll 开关）
 @Component
 export struct ServerList {
-  // 与通知共用保护状态，仅模糊地址文字并阻止地址操作。
+  // 与通知共用保护状态，遮蔽地址并阻止地址操作。
   @StorageProp(KEY_ANTI_PEEP_BLUR) antiPeepBlur: boolean = false;
   @State serverList: ServerEntry[] = [];
   @State currentId: string = '';
@@ -60,6 +63,7 @@ export struct ServerList {
   // 沉浸光感开关与材质就绪
   @StorageProp(KEY_IMMERSIVE_LIGHT_ENABLED) immersiveLightEnabled: boolean = true;
   @StorageProp(KEY_MATERIAL_LOADED) immersiveMaterialLoaded: boolean = false;
+  @StorageProp(KEY_NAV_BAR_HEIGHT) navBarHeight: number = 0;
   // 当前首页 Tab：切到「服务」时主动逐台检测一次
   @StorageProp(KEY_HOME_TAB_INDEX) @Watch('onHomeTabChanged') homeTabIndex: number = 0;
   // 主动检测得到的 per-server 错误（serverId → 简短错误文案）
@@ -176,91 +180,50 @@ export struct ServerList {
     }
     .width('100%')
     .align(Alignment.Top)
-    .bindSheet(this.showDetail, this.detailBuilder(), {
-      // detents 定义停靠档位：打开时自适应内容高度，可上拖到全屏（首项为初始高度）
-      detents: [SheetSize.FIT_CONTENT, SheetSize.LARGE],
+    .bindSheet(this.showDetail, this.detailBuilder(), withSheetAppearance({
+      // MODAL 导航填充首档视口，内容按实际面板高度滚动。
+      detents: ['65%', SheetSize.LARGE],
+      scrollSizeMode: ScrollSizeMode.CONTINUOUS,
       preferType: SheetType.BOTTOM,
       showClose: false,
       enableFloatingDragBar: true,
-        maskColor: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-          ? undefined : '#33000000',
-        backgroundColor: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-          ? Color.Transparent : $r('app.color.color_bg_sheet_blur'),
-        blurStyle: shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-          ? undefined : BlurStyle.COMPONENT_ULTRA_THIN,
-        systemMaterial: getEnabledSystemMaterial('sheet', this.immersiveLightEnabled),
       onDisappear: () => {
         this.showDetail = false;
         this.pendingDeployDocs = false;
       }
-    });
+    }, this.immersiveLightEnabled, this.immersiveMaterialLoaded));
   }
 
+  /** 标题栏与操作列表绑定同一 Scroller，使用原生半模态关闭入口。 */
   @Builder
   detailBuilder() {
     if (this.selectedServer !== null) {
-      // FIT_CONTENT 自适应要求根节点随内容包裹；HdsNavigation 基于系统 Navigation，
-      // 测量时强制填满父约束会让自适应退化为全屏。根节点改用普通 Column + 玻璃化自定义标题栏。
-      Column() {
-        Row() {
-          Text($r('app.string.srvlist_detail_title'))
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.color_text_primary'));
-          Blank();
-          Button() {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(18)
-              .fontColor([$r('app.color.color_text_primary')]);
-          }
-          .type(ButtonType.Normal)
-          .width(36)
-          .height(36)
-          .borderRadius(18)
-          .backgroundColor($r('app.color.color_bg_control_glass'))
-          .onClick(() => {
-            this.showDetail = false;
-          });
-        }
-        .width('100%')
-        // top 预留悬浮拖拽条区域（默认距顶 8vp、高约 16vp）
-        .padding({
-          left: 16,
-          right: 12,
-          top: 28,
-          bottom: 8
-        });
-
-        // 名称与地址直接跟在详情标题后，不再另占一张卡片；长文本限制高度以保留操作区空间。
-        Column({ space: 4 }) {
-          Text(this.selectedServer.name && this.selectedServer.name.length > 0
-            ? this.selectedServer.name : extractHost(this.selectedServer.baseURL))
-            .blur(this.antiPeepBlur && !this.selectedServer.name ? 22 : 0)
-            .fontSize(18)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.color_text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%');
-
-          Text(this.selectedServer.baseURL)
-            .blur(this.antiPeepBlur ? 22 : 0)
-            .fontSize(14)
-            .fontColor($r('app.color.color_text_secondary'))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%');
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .accessibilityLevel(this.antiPeepBlur ? 'no-hide-descendants' : 'auto')
-        .padding({ left: 16, right: 16, bottom: 12 });
-
-        this.detailContent()
+      HdsNavigation() {
+        this.detailContent();
       }
+      .titleBar(getSheetTitleBar(this.getDetailTitle(), () => {
+        this.showDetail = false;
+      }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded),
+        this.antiPeepBlur ? undefined : this.selectedServer.baseURL))
+      .hideBackButton(true)
+      .titleMode(HdsNavigationTitleMode.MODAL)
+      .mode(NavigationMode.Stack)
+      .bindToScrollable([this.detailScroller])
       .width('100%')
-      .alignItems(HorizontalAlign.Start);
+      .height('100%');
     }
+  }
+
+  /** 防窥时不给原生标题栏传入 URL 或从 URL 派生的域名。 */
+  private getDetailTitle(): ResourceStr {
+    const server = this.selectedServer;
+    if (server?.name) {
+      return server.name;
+    }
+    if (server && !this.antiPeepBlur) {
+      return extractHost(server.baseURL);
+    }
+    return $r('app.string.srvlist_detail_title');
   }
 
   @Builder
@@ -295,29 +258,26 @@ export struct ServerList {
         }
         .width('100%')
         .backgroundColor(
-          shouldUseLoadedMaterialStyle(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
-            ? $r('app.color.color_bg_surface_glass') : $r('app.color.color_bg_surface'))
+          hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)
+            ? $r('app.color.color_bg_surface_glass') : $r('app.color.color_bg_surface_muted'))
         .borderRadius(12)
         .clip(true);
-
-        // 底部透明占位
-        Column()
-          .width('100%')
-          .height(16)
-          .backgroundColor(Color.Transparent);
       }
       .width('100%')
       .padding({
         left: 16,
         right: 16,
-        top: 4,
-        bottom: 20
+        top: 12,
+        bottom: 16 + this.navBarHeight
       });
     }
     .width('100%')
-    // 无固定/百分比高度：FIT_CONTENT 下 Scroll 随内容包裹（自适应生效）；
-    // 拖到 LARGE 全屏档时根 Column 获得确定高度，内容超高由此 Scroll 内部滚动
+    .height('100%')
+    // 操作卡片可滑入 MODAL 标题栏下方，短列表也提供回弹反馈。
+    .clip(false)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .scrollBar(BarState.Off)
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     // 已打开详情时也阻止复制或继续打开含敏感地址的操作，关闭按钮仍可用。
     .enabled(!this.antiPeepBlur)
     .accessibilityLevel(this.antiPeepBlur ? 'no-hide-descendants' : 'auto')
