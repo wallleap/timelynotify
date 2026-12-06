@@ -16,6 +16,7 @@ import { DecryptionSettingsDialog } from '../components/DecryptionSettingsDialog
 import { DangerConfirmDialog } from '../components/DangerConfirmDialog';
 import { EncryptionConfig } from '../model/EncryptionConfig';
 import { EncryptionConfigService } from '../services/EncryptionConfigService';
+import { MessageCryptoService } from '../services/MessageCryptoService';
 import { DeviceRegisterService } from '../services/DeviceRegisterService';
 import {
   getBottomContentClearance,
@@ -3213,6 +3214,11 @@ export struct NotifyView {
 
   /** aboutToAppear 是同步签名，这里 fire-and-forget 初始化链 */
   private async initAfterServerManagerReady(): Promise<void> {
+    // 冷启动点击通知时 openRequest 早于本组件订阅写入，@Watch 不会触发；
+    // 详情处理只依赖 ServerManager 与本地库，与下方列表初始化并行即可。
+    if (this.openRequest) {
+      this.processPendingPushNotice();
+    }
     this.loadInFlight = true;
     this.loading = true;
     this.syncing = true;
@@ -3514,17 +3520,23 @@ export struct NotifyView {
     this.loadMessages();
   }
 
-  /** 温启动点击通知可能发生在任意 Tab；加载完成后统一消费最新目标。 */
+  /**
+   * 温启动点击通知可能发生在任意 Tab。详情查找不再依赖列表加载完成，
+   * 立即消费目标（快照先行渲染）；列表刷新并行进行，只保证数据新鲜。
+   */
   private onOpenRequestChanged(): void {
-    if (this.openRequest.length > 0) {
-      try {
-        const values: Object = JSON.parse(this.openRequest);
-        if (values instanceof Array && values.length > 3 && values[3] === 'none') {
-          this.processPendingPushNotice();
-          return;
-        }
-      } catch (_ignore) {
-      }
+    if (this.openRequest.length === 0) {
+      return;
+    }
+    // 先固定本次请求内容：处理链异步清空后不能再依赖 @StorageProp 的当前值。
+    let isNoneAction: boolean = false;
+    try {
+      const values: Object = JSON.parse(this.openRequest);
+      isNoneAction = values instanceof Array && values.length > 3 && values[3] === 'none';
+    } catch (_ignore) {
+    }
+    this.processPendingPushNotice();
+    if (!isNoneAction) {
       this.loadMessages();
     }
   }
@@ -4491,9 +4503,15 @@ export struct NotifyView {
     }
   }
 
-  /** 点击目标未必属于当前单服务器；按实例身份先查本地，再同步候选服务器。 */
+  /**
+   * 点击目标未必属于当前单服务器；按实例身份先查本地，再同步候选服务器。
+   * 详情查找只读本地库，与列表加载互不干扰，故意不被 loadInFlight 阻塞：
+   * 冷启动点击若先等列表初始同步完成再处理，用户会感到明显迟钝。
+   * 服务端随推送下发的内容快照（明文或密文）在查库前先即时渲染，
+   * 本地消息查到后就地替换为完整版本；查不到时保留快照而非报错。
+   */
   private async processPendingPushNotice(): Promise<void> {
-    if (this.openingPushNotice || !this.openRequest || this.loadInFlight || this.loadQueued) {
+    if (this.openingPushNotice || !this.openRequest) {
       return;
     }
     this.openingPushNotice = true;
@@ -4519,6 +4537,28 @@ export struct NotifyView {
       const manager: ServerManager = ServerManager.getInstance();
       await manager.ensureLoaded();
       const servers: ServerEntry[] = this.getAllRegisteredServers();
+      // 快照即时渲染：明文直接构建，密文用本地密钥解密，均不需要网络。
+      // 快照是数组第 5 位（可为 null）；写入方与读取方同属一个应用版本，结构恒定。
+      const arr: Object[] = values as Object[];
+      let instant: NotifyMessage | null = null;
+      if (arr.length > 4 && arr[4] !== null && arr[4] !== undefined) {
+        instant = await this.buildPushSnapshotMessage(arr[4] as Record<string, Object>, instanceId, id, servers);
+      }
+      if (AppStorage.get<string>(KEY_NOTIFY_OPEN_REQUEST) !== request) {
+        return;
+      }
+      if (instant) {
+        // 加密快照解密出的 URL 与本地消息遵循同一点击跳转偏好。
+        const instantLink: boolean = instant.url.length > 0 && await NotifyClickSettingsService.isUrlEnabled();
+        if (AppStorage.get<string>(KEY_NOTIFY_OPEN_REQUEST) !== request) {
+          return;
+        }
+        if (instantLink) {
+          this.openUrl(instant.url);
+          return;
+        }
+        this.openMessageDetail(instant);
+      }
       let found: NotifyMessage | null = await this.findPushNotice(servers, instanceId, id);
       if (!found) {
         // 只同步当前实例匹配的服务；旧版尚未记录实例时也尝试同步确认身份。
@@ -4532,7 +4572,10 @@ export struct NotifyView {
         }
       }
       if (!found || found.isExpired()) {
-        showToast(this.getUIContext(), $r('app.string.notify_expired_or_unavailable'));
+        // 快照已展示时保留它兜底，不再用错误提示打断阅读。
+        if (!instant) {
+          showToast(this.getUIContext(), $r('app.string.notify_expired_or_unavailable'));
+        }
         return;
       }
       if (AppStorage.get<string>(KEY_NOTIFY_OPEN_REQUEST) !== request) {
@@ -4553,7 +4596,15 @@ export struct NotifyView {
           return;
         }
       }
-      this.openMessageDetail(found);
+      if (instant) {
+        // 快照已在详情中：就地替换为本地完整消息（补齐 markdown、图标、附件等），
+        // 用户已关闭或切换了详情内容时不再打扰。
+        if (this.showDetail && this.selectedMessage === instant) {
+          this.selectedMessage = found;
+        }
+      } else {
+        this.openMessageDetail(found);
+      }
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : String(err);
       hilog.warn(DOMAIN, TAG, '打开推送详情失败：%{public}s', msg);
@@ -4569,18 +4620,78 @@ export struct NotifyView {
     }
   }
 
-  /** 从所有已归属的历史键精确查找，绝不只按数字 ID 匹配。 */
+  /**
+   * 用推送快照构建即时详情消息。密文快照需按实例匹配服务器后取本地密钥解密，
+   * 密钥未配置或解密失败时返回 null，走经典查库路径；时间戳取点击时刻的近似值，
+   * 本地消息查到后会被准确值替换。
+   */
+  private async buildPushSnapshotMessage(snapshot: Record<string, Object>, instanceId: string,
+    id: number, servers: ServerEntry[]): Promise<NotifyMessage | null> {
+    const message: NotifyMessage = new NotifyMessage();
+    message.id = id;
+    message.timestamp = Date.now();
+    const ctVal: Object | undefined = snapshot['tn_ct'];
+    if (typeof ctVal === 'string' && ctVal.length > 0) {
+      message.encrypted = true;
+      message.ciphertext = ctVal;
+      const ivVal: Object | undefined = snapshot['tn_iv'];
+      message.iv = typeof ivVal === 'string' ? ivVal : '';
+      let target: ServerEntry | null = null;
+      for (let i: number = 0; i < servers.length; i++) {
+        if (servers[i].instanceId && servers[i].instanceId !== instanceId) {
+          continue;
+        }
+        target = servers[i];
+        break;
+      }
+      if (!target) {
+        return null;
+      }
+      const context = AppContextStore.getInstance().getContext();
+      const config: EncryptionConfig = await EncryptionConfigService.get(context, target.id);
+      if (!config.enabled) {
+        return null;
+      }
+      try {
+        const decrypted: Record<string, Object> = await MessageCryptoService.decrypt(config, ctVal, message.iv);
+        message.applyDecrypted(decrypted);
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, '快照解密失败：%{public}s', err instanceof Error ? err.message : String(err));
+        return null;
+      }
+      return message;
+    }
+    const titleVal: Object | undefined = snapshot['tn_title'];
+    const bodyVal: Object | undefined = snapshot['tn_body'];
+    const title: string = typeof titleVal === 'string' ? titleVal : '';
+    const body: string = typeof bodyVal === 'string' ? bodyVal : '';
+    if (!title && !body) {
+      return null;
+    }
+    message.title = title;
+    message.body = body;
+    if (snapshot['tn_md'] === '1') {
+      message.markdown = body;
+    }
+    return message;
+  }
+
+  /** 从所有已归属的历史键精确查找，绝不只按数字 ID 匹配；各键独立 SQLite 查询并行执行。 */
   private async findPushNotice(servers: ServerEntry[], instanceId: string, id: number): Promise<NotifyMessage | null> {
+    const candidates: string[] = [];
     for (let i: number = 0; i < servers.length; i++) {
       const keys: string[] = ServerManager.getInstance().getHistoryKeysForServer(servers[i]);
       for (let j: number = 0; j < keys.length; j++) {
-        if (!belongsToPushInstance(keys[j], instanceId)) {
-          continue;
+        if (belongsToPushInstance(keys[j], instanceId)) {
+          candidates.push(keys[j]);
         }
-        const message: NotifyMessage | null = await MessageCacheStore.loadByDeviceAndId(keys[j], id);
-        if (message) {
-          return message;
-        }
+      }
+    }
+    const results: (NotifyMessage | null)[] = await Promise.all(
+      candidates.map((key: string): Promise<NotifyMessage | null> => MessageCacheStore.loadByDeviceAndId(key, id)));
+    for (let i: number = 0; i < results.length; i++) {
+      if (results[i]) {
+        return results[i];
       }
     }
     return null;
