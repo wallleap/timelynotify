@@ -249,6 +249,15 @@ NotifyView.getMessages → GET /:device_key/message (Header: X-Gotify-Key)
   - App 回前台 / 点击系统通知拉起（EntryAbility onForeground/onNewWant
     经 AppStorage 信号 KEY_NOTIFY_REFRESH_SIGNAL 通知 NotifyView）
 
+点击通知打开详情（processPendingPushNotice）：
+  - 详情查找只读本地库，故意不被列表加载（loadInFlight）阻塞；watch 触发
+    立即消费，冷启动在初始化链顶部并行启动，不等首次同步完成
+  - 服务端随 clickAction data 下发内容快照（明文 tn_title/tn_body/tn_md，
+    加密 tn_ct/tn_iv）：明文直接构建详情即时渲染，密文用本地密钥解密后渲染，
+    均不需网络；本地消息查到后就地替换为完整版本，查不到保留快照兜底
+  - 本地查找 findPushNotice 各历史键 SQLite 查询并行；快照缺失（旧服务端
+    或超预算省略）时回退经典路径：本地未命中再逐服务器 syncServerNow
+
 增量轮询（「通知」Tab 可见期间，间隔 15s）：
   - 仅插入 id > 当前列表最大 id 的新消息（不重置分页、不打断滚动位置）
   - 启停条件：通知 Tab 可见 && 主页栈顶（Index onPageShow/onPageHide
