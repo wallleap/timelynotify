@@ -79,6 +79,8 @@ export default class EntryAbility extends UIAbility {
     ensureImmersiveMaterial();
     // 读取用户沉浸光感开关偏好并写入 AppStorage（默认开启；API 26+ 页面据此选择沉浸/blur 分支）
     this.applyImmersiveLightPreference();
+    // 预热通知点击跳转偏好缓存，避免冷启动后首次点击详情时再等待磁盘读取
+    NotifyClickSettingsService.isUrlEnabled().catch(() => undefined);
     // 立刻触发 ServerManager 异步加载（与页面渲染/窗口创建并行），
     // 但任何消费 currentId/baseURL 的路径都必须先 await ensureLoaded()
     this.bootstrapServerManager();
@@ -202,7 +204,8 @@ export default class EntryAbility extends UIAbility {
       const messageId: Object | undefined = params['tn_message_id'];
       if (typeof instanceId === 'string' && typeof messageId === 'string') {
         AppStorage.setOrCreate(KEY_NOTIFY_OPEN_REQUEST,
-          JSON.stringify([instanceId, messageId, `${Date.now()}-${Math.random()}`]));
+          JSON.stringify([instanceId, messageId, `${Date.now()}-${Math.random()}`,
+            undefined, EntryAbility.extractSnapshot(params)]));
       } else {
         // 无归档历史 ID 的 alert 仍须进入首页，由通知页给出无法打开详情的提示。
         AppStorage.setOrCreate(KEY_NOTIFY_OPEN_REQUEST,
@@ -212,6 +215,24 @@ export default class EntryAbility extends UIAbility {
       const msg = err instanceof Error ? err.message : String(err);
       hilog.warn(DOMAIN, TAG, 'handlePushClick 异常：%{public}s', msg);
     }
+  }
+
+  /**
+   * 提取服务端随 clickAction data 下发的内容快照（明文标题/正文或加密密文），
+   * 供通知页在查库/同步完成前即时渲染详情；无任何快照字段时返回 undefined。
+   */
+  private static extractSnapshot(params: Record<string, Object>): Record<string, string> | undefined {
+    const snapshot: Record<string, string> = {};
+    const keys: string[] = ['tn_title', 'tn_body', 'tn_md', 'tn_ct', 'tn_iv'];
+    let has = false;
+    for (const key of keys) {
+      const value: Object | undefined = params[key];
+      if (typeof value === 'string' && value.length > 0) {
+        snapshot[key] = value;
+        has = true;
+      }
+    }
+    return has ? snapshot : undefined;
   }
 
   /** 自增通知列表刷新信号：NotifyView 通过 @StorageProp + @Watch 监听变化后拉取最新消息 */
