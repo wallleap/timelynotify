@@ -1247,21 +1247,24 @@ export struct NotifyView {
     // 两种布局都持有入场门禁，首屏即使先返回也等动画结束后交接。
     this.searchTransitioning = true;
     this.publishSearchBackState();
+    // 矮横屏高度紧张，搜索始终直接切换，不播放任何横跨标题区或列表区的过渡胶囊。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapsed = true;
+      this.searchCollapseProgress = 1;
+      this.searchCollapseTransitionVisible = false;
+      this.searchTransitionVisible = false;
+      this.searchCompactTransitionVisible = false;
+      this.searchCompactTransitionProgress = 1;
+      this.searchActive = true;
+      this.searchTransitioning = false;
+      this.publishSearchBackState();
+      this.finishSearchEntryPreview();
+      this.applyHoldingHandSide();
+      setTimeout(() => this.focusSearchInput(), 32);
+      return;
+    }
     // 收起状态从右侧图标原位展开，结束后再挂载输入框和键盘。
     if (this.searchCollapsed) {
-      // 矮横屏高度紧张，图标搜索直接切换为输入框，不播放横跨标题区的胶囊动画。
-      if (this.useCompactSearchEntry()) {
-        this.searchCollapseTransitionVisible = false;
-        this.searchCompactTransitionVisible = false;
-        this.searchCompactTransitionProgress = 1;
-        this.searchActive = true;
-        this.searchTransitioning = false;
-        this.publishSearchBackState();
-        this.finishSearchEntryPreview();
-        this.applyHoldingHandSide();
-        setTimeout(() => this.focusSearchInput(), 32);
-        return;
-      }
       this.prepareSearchCompactTransition(this.searchCollapseTransitionVisible);
       this.searchCompactTransitionProgress = 0;
       this.searchCollapseTransitionVisible = false;
@@ -1350,18 +1353,22 @@ export struct NotifyView {
     this.searchTransitioning = true;
     // 只切换叠层可见性，不重建底层分组 List。
     this.searchActive = false;
+    // 矮横屏取消搜索也直接恢复图标入口，不播放反向过渡胶囊。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapsed = true;
+      this.searchCollapseProgress = 1;
+      this.searchCollapseTransitionVisible = false;
+      this.searchTransitionVisible = false;
+      this.searchCompactTransitionVisible = false;
+      this.searchCompactTransitionProgress = 0;
+      this.searchTransitioning = false;
+      this.publishSearchBackState();
+      this.applyHoldingHandSide();
+      this.finishSearchExpandAtTop();
+      return;
+    }
     // 从输入框反向收回右侧图标，保留进入搜索前的列表滚动位置。
     if (this.searchCollapsed) {
-      if (this.useCompactSearchEntry()) {
-        this.searchCollapseTransitionVisible = false;
-        this.searchCompactTransitionVisible = false;
-        this.searchCompactTransitionProgress = 0;
-        this.searchTransitioning = false;
-        this.publishSearchBackState();
-        this.applyHoldingHandSide();
-        this.finishSearchExpandAtTop();
-        return;
-      }
       this.searchTransitioning = true;
       this.searchCompactTransitionProgress = 1;
       this.searchCompactTransitionVisible = true;
@@ -1727,14 +1734,14 @@ export struct NotifyView {
           this.hdsServerErrorBannerView();
         }
 
-        if (this.searchTransitionVisible) {
+        if (this.searchTransitionVisible && !this.useCompactSearchEntry()) {
           this.searchTransitionBar();
         }
         if (this.searchCollapseTransitionVisible && !this.searchActive &&
-          !this.searchTransitionVisible && !this.searchCompactTransitionVisible) {
+          !this.searchTransitionVisible && !this.searchCompactTransitionVisible && !this.useCompactSearchEntry()) {
           this.searchCollapseTransitionBar();
         }
-        if (this.searchCompactTransitionVisible) {
+        if (this.searchCompactTransitionVisible && !this.useCompactSearchEntry()) {
           this.searchCompactTransitionBar();
         }
 
@@ -1762,8 +1769,8 @@ export struct NotifyView {
                 .hitTestBehavior(HitTestMode.None)
                 .zIndex(1);
             }
-            if (!this.isEditing && (!this.searchCollapsed || this.searchActive ||
-              this.searchCollapseTransitionVisible)) {
+            if (!this.isEditing && (this.searchActive ||
+              (!this.useCompactSearchEntry() && (!this.searchCollapsed || this.searchCollapseTransitionVisible)))) {
               this.searchBar();
             }
           }
@@ -1771,10 +1778,10 @@ export struct NotifyView {
           .height('100%')
 
           if (this.searchCollapseTransitionVisible && !this.searchActive &&
-            !this.searchTransitionVisible && !this.searchCompactTransitionVisible) {
+            !this.searchTransitionVisible && !this.searchCompactTransitionVisible && !this.useCompactSearchEntry()) {
             this.searchCollapseTransitionBar();
           }
-          if (this.searchCompactTransitionVisible) {
+          if (this.searchCompactTransitionVisible && !this.useCompactSearchEntry()) {
             this.searchCompactTransitionBar();
           }
 
@@ -2782,6 +2789,13 @@ export struct NotifyView {
       this.searchCollapseTransitioning || this.messages.length === 0) {
       return;
     }
+    // 矮横屏固定使用标题栏搜索图标，滚动回顶也不生成半途搜索胶囊。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapsed = true;
+      this.searchCollapseProgress = 1;
+      this.searchCollapseTransitionVisible = false;
+      return;
+    }
     const currentOffset = this.getListYOffset();
     if (currentOffset === undefined) {
       return;
@@ -2897,6 +2911,14 @@ export struct NotifyView {
 
   /** 离顶收缩动画；短列表触底从当前胶囊进度续接，回顶仍由滚动位置连续驱动。 */
   private setSearchCollapsed(collapsed: boolean): void {
+    // 矮横屏不收发滚动过渡；无论列表位置如何都保持图标入口。
+    if (this.useCompactSearchEntry()) {
+      this.searchCollapsed = true;
+      this.searchCollapseProgress = 1;
+      this.searchCollapseTransitionVisible = false;
+      this.searchCollapseTransitioning = false;
+      return;
+    }
     const resumeCollapse: boolean = collapsed && this.searchCollapsed &&
       this.searchCollapseTransitionVisible && this.searchCollapseProgress < 1;
     if ((this.searchCollapsed === collapsed && !resumeCollapse) || this.searchActive || this.isEditing ||
