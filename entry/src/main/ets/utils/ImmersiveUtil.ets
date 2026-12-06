@@ -258,9 +258,12 @@ export function withSheetAppearance(options: SheetOptions, enabled: boolean, loa
   return options;
 }
 
-/** Sheet/内嵌详情标题及关闭按钮随实际正文 Scroller 启用渐变模糊。 */
+/**
+ * Sheet/内嵌详情标题及关闭按钮随实际正文 Scroller 启用渐变模糊。
+ * avoidStatusBar：内嵌分栏详情直接铺到窗口顶部，需由标题栏整体下移避让状态栏；Sheet 浮层自带避让，保持默认 false。
+ */
 export function getSheetTitleBar(
-  title: ResourceStr, close: () => void, immersive: boolean, subtitle?: ResourceStr
+  title: ResourceStr, close: () => void, immersive: boolean, subtitle?: ResourceStr, avoidStatusBar: boolean = false
 ): HdsNavigationTitleBarOptions {
   const materialTypes = immersive ? hdsMaterial.getSystemMaterialTypes() : [];
   // 渐变模糊默认过渡会改变前景色；Sheet 始终沿用应用主题的标题与关闭图标颜色。
@@ -275,6 +278,7 @@ export function getSheetTitleBar(
   };
   return {
     enableComponentSafeArea: true,
+    avoidLayoutSafeArea: avoidStatusBar,
     content: {
       title: { mainTitle: title, subTitle: subtitle, mainTitleSize: TitleSize.TITLE_ML },
       divider: { showType: DividerShowType.OFF },

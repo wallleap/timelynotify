@@ -2067,7 +2067,7 @@ export struct NotifyView {
     }
     .titleBar(getSheetTitleBar($r('app.string.notify_detail_title'), () => {
       this.closeDetail();
-    }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded)))
+    }, hasSheetMaterial(this.immersiveLightEnabled, this.immersiveMaterialLoaded), undefined, this.detailInlineMode))
     .hideBackButton(true)
     // Sheet 使用 MODAL；内嵌详情是并列窗格，改用 MINI 与首页一级标题保持同一高度和基线。
     .titleMode(this.detailInlineMode ? HdsNavigationTitleMode.MINI : HdsNavigationTitleMode.MODAL)
