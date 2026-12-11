@@ -97,11 +97,14 @@ function fixture() {
     './EncryptedNotificationResendService': { EncryptedNotificationResendService: { isEnabled: async () => false } },
     './MessageCacheStore': cacheModule,
     './NotifyMessageService': { NotifyMessageService: { getInstance: () => ({
-      getMessages: async (_ctx, _since, limit, after, cursor) => {
+      getMessages: async (_ctx, _since, limit, after, cursor, _server, _includeAfter, cancellation) => {
         state.requests.push({ limit, after, cursor });
-        return state.getPage ? state.getPage(limit, cursor) : page();
+        return state.getPage ? state.getPage(limit, cursor, cancellation) : page();
       },
-      deleteMessage: async () => { state.remoteDeletes++; return ''; }
+      deleteMessage: async () => {
+        state.remoteDeletes++;
+        return state.deleteRemote ? state.deleteRemote() : '';
+      }
     }) } },
     './ServerManager': { ServerManager: { getInstance: () => ({
       ensureLoaded: async () => {}, getList: () => [server], rememberHistory: async () => true
@@ -126,6 +129,90 @@ function page(overrides = {}) {
 }
 function message() {
   return { id: 4, encrypted: false, migrationReady: true, needsDecryptedNotification: () => false };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(accept => { resolve = accept; });
+  return { promise, resolve };
+}
+
+for (const limitToInterrupt of [100, 0]) {
+  test(`手动删除打断 limit=${limitToInterrupt} 同步 GET，迟到页不写入、不推进游标`, { timeout: 5000 }, async () => {
+    const f = fixture();
+    const entered = deferred();
+    let cancellations = 0;
+    const startCursor = limitToInterrupt === 0 ? 12 : 10;
+    f.state.getPage = (limit, _cursor, cancellation) => {
+      if (limit !== limitToInterrupt) {
+        return page({ deletionExtraIds: [], delCursor: 12, delHasMore: true });
+      }
+      return new Promise(resolve => {
+        cancellation.subscribe(() => {
+          cancellations++;
+          // 模拟取消时仍交付旧页，只有同步层的门禁能拦截它。
+          resolve(page({ messages: [message()] }));
+        });
+        entered.resolve();
+      });
+    };
+    f.sync.stateFor('test-server').nextRetryAt = Date.now() + 60_000;
+    const round = f.sync.requestSync(true);
+    await entered.promise;
+    const first = f.sync.beginManualDeletion();
+    const second = f.sync.beginManualDeletion();
+    await Promise.all([round, first, second]);
+    assert.equal(cancellations, 1);
+    assert.equal(f.state.cursor, startCursor);
+    assert.equal(f.state.upserts, 0);
+    assert.equal(f.state.deletes.length, 0);
+    assert.equal(f.sync.getErrors().size, 0);
+    assert.equal(f.sync.stateFor('test-server').completedVersion, -1);
+    assert.equal(f.state.finished, 0);
+    const beforeResume = f.state.requests.length;
+    f.sync.endManualDeletion();
+    await f.sync.requestSync();
+    assert.equal(f.state.requests.length, beforeResume);
+    f.state.getPage = () => page({ deletionExtraIds: [] });
+    f.sync.endManualDeletion();
+    await f.sync.running;
+    assert.equal(f.state.requests[beforeResume].cursor, startCursor);
+    assert.equal(f.state.cursor, 20);
+  });
+}
+
+for (const phase of ['本地事务', '远端删除批次']) {
+  test(`已开始的${phase}收完才给手动删除让出`, { timeout: 5000 }, async () => {
+    const f = fixture();
+    const entered = deferred();
+    const hold = deferred();
+    f.state.getPage = () => page({ messages: [message()], deletionExtraIds: [] });
+    if (phase === '本地事务') {
+      f.cache.upsertMessages = async () => {
+        f.state.upserts++;
+        entered.resolve();
+        await hold.promise;
+        return true;
+      };
+    } else {
+      f.state.deleteRemote = async () => {
+        entered.resolve();
+        await hold.promise;
+        return '';
+      };
+    }
+    const round = f.sync.requestSync();
+    await entered.promise;
+    let granted = false;
+    const deleteReady = f.sync.beginManualDeletion().then(() => { granted = true; });
+    await new Promise(setImmediate);
+    assert.equal(granted, false);
+    hold.resolve();
+    await Promise.all([deleteReady, round]);
+    assert.equal(f.state.saved.length, 0);
+    assert.equal(f.state.remoteDeletes, phase === '本地事务' ? 0 : 1);
+    assert.equal(f.state.revisions, 1);
+  });
 }
 
 for (const fail of ['query', 'read', 'partial-read', 'close', 'delete']) {

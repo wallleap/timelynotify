@@ -4077,7 +4077,12 @@ export struct NotifyView {
     const sync: NotifySyncService = NotifySyncService.getInstance();
     try {
       await sync.beginManualDeletion();
-      return await this.deleteManualIdsWhileSyncPaused(request.ids, request.groupKey, request);
+      const started: number = Date.now();
+      try {
+        return await this.deleteManualIdsWhileSyncPaused(request.ids, request.groupKey, request);
+      } finally {
+        hilog.info(DOMAIN, TAG, 'manual_delete_work_ms=%{public}d', Date.now() - started);
+      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, '手动删除通知失败：%{public}s', err instanceof Error ? err.message : String(err));
       return { deletedIds: [], remoteFailed: 0, localFailed: true };

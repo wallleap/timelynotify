@@ -5,6 +5,7 @@ import { AppContextStore } from '../common/AppContextStore';
 import { NotifyMessage } from '../model/NotifyMessage';
 import { ServerEntry } from '../model/ServerEntry';
 import { notifySourceKey } from '../utils/NotifyIdentity';
+import type { HttpGetCancellation } from '../utils/HttpUtil';
 import { AutoCopyService, AutoCopySyncRound } from './AutoCopyService';
 import { DecryptedNotificationService } from './DecryptedNotificationService';
 import { EncryptedNotificationResendService } from './EncryptedNotificationResendService';
@@ -43,6 +44,36 @@ interface ServerRetryState {
   completedVersion: number;
 }
 
+/** 同步页自有的单次信号，不会取消其它调用方共用的服务请求。 */
+class SyncPageCancellation implements HttpGetCancellation {
+  private cancelled: boolean = false;
+  private listener: (() => void) | undefined;
+
+  isCancelled(): boolean {
+    return this.cancelled;
+  }
+
+  subscribe(onCancel: () => void): () => void {
+    if (this.cancelled) {
+      onCancel();
+    } else {
+      this.listener = onCancel;
+    }
+    return (): void => {
+      this.listener = undefined;
+    };
+  }
+
+  cancel(): boolean {
+    if (this.cancelled) return false;
+    this.cancelled = true;
+    const listener: (() => void) | undefined = this.listener;
+    this.listener = undefined;
+    listener?.();
+    return true;
+  }
+}
+
 /** 失败服务器独立退避；达到上限后保持五分钟低频自动重试。 */
 export function retryDelayMs(failures: number): number {
   return RETRY_DELAYS_MS[Math.min(Math.max(failures - 1, 0), RETRY_DELAYS_MS.length - 1)];
@@ -55,6 +86,7 @@ export class NotifySyncService {
   private running: Promise<void> | null = null;
   private queued: boolean = false;
   private manualDeletions: number = 0;
+  private syncPageReads: Set<SyncPageCancellation> = new Set<SyncPageCancellation>();
   private pollTimer: number = -1;
   private feedbackTimer: number = -1;
   private tabIndex: number = 0;
@@ -183,9 +215,16 @@ export class NotifySyncService {
   async beginManualDeletion(): Promise<void> {
     this.manualDeletions++;
     this.clearPollTimer();
+    const started: number = Date.now();
+    let cancelledReads: number = 0;
+    this.syncPageReads.forEach((read: SyncPageCancellation) => {
+      if (read.cancel()) cancelledReads++;
+    });
     if (this.running) {
       await this.running;
     }
+    hilog.info(DOMAIN, TAG, 'manual_delete_sync_wait_ms=%{public}d cancelled_reads=%{public}d',
+      Date.now() - started, cancelledReads);
   }
 
   endManualDeletion(): void {
@@ -293,6 +332,7 @@ export class NotifySyncService {
     let allTargetsCurrent: boolean = true;
     try {
       await ServerManager.getInstance().ensureLoaded();
+      if (this.manualDeletions > 0) return;
       const configured: ServerEntry[] = ServerManager.getInstance().getList();
       for (let i: number = 0; i < configured.length; i++) {
         if (!this.serverFingerprints.has(configured[i].id)) {
@@ -306,7 +346,7 @@ export class NotifySyncService {
       const now: number = Date.now();
       const servers: ServerEntry[] = configured.filter(
         (server: ServerEntry) => forceAll || this.stateFor(server.id).nextRetryAt <= now);
-      if (servers.length === 0 || !this.foreground || epoch !== this.epoch) {
+      if (servers.length === 0 || !this.foreground || epoch !== this.epoch || this.manualDeletions > 0) {
         return;
       }
       round = await AutoCopyService.beginSyncRound();
@@ -334,7 +374,7 @@ export class NotifySyncService {
                   server.deviceKey = key;
                 }
               }
-              if (error.length === 0) {
+              if (error.length === 0 && this.attemptCurrent(server.id, version, epoch)) {
                 error = await this.syncServer(server, epoch, round!, version);
               }
               if (!this.attemptCurrent(server.id, version, epoch)) {
@@ -358,6 +398,10 @@ export class NotifySyncService {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, '同步轮次异常：%{public}s', err instanceof Error ? err.message : String(err));
     } finally {
+      if (forceAll && this.manualDeletions > 0) {
+        // 强制轮次被让出后必须重试原意图，继续覆盖处于退避中的服务器。
+        this.forceAllQueued = true;
+      }
       AppStorage.setOrCreate(KEY_NOTIFY_SYNC_PROGRESS, '');
       // 首次历史播种只有完整扫完且无错误才算结束；空服务或后台中断不能提前开启自动复制。
       if (round && (!round.firstSync ||
@@ -396,9 +440,21 @@ export class NotifySyncService {
     }
   }
 
+  /** 只登记后台同步的消息页和墓碑页；DELETE 及本地写入不接入取消。 */
+  private async readSyncPage(server: ServerEntry, limit: number, after: number, delCursor: number,
+    includeAfterCursor: boolean): Promise<MessageListResult> {
+    const cancellation: SyncPageCancellation = new SyncPageCancellation();
+    this.syncPageReads.add(cancellation);
+    try {
+      return await NotifyMessageService.getInstance().getMessages(null, 0, limit, after, delCursor,
+        server, includeAfterCursor, cancellation);
+    } finally {
+      this.syncPageReads.delete(cancellation);
+    }
+  }
+
   private async syncServer(server: ServerEntry, epoch: number, round: AutoCopySyncRound,
     version: number): Promise<string> {
-    const svc: NotifyMessageService = NotifyMessageService.getInstance();
     const deviceKey: string = server.deviceKey;
     let after: number = 0;
     let sourceKey: string = notifySourceKey(server.instanceId, server.id, deviceKey);
@@ -411,7 +467,7 @@ export class NotifySyncService {
     let delHasMore: boolean = false;
 
     while (this.attemptCurrent(server.id, version, epoch)) {
-      const result: MessageListResult = await svc.getMessages(null, 0, PAGE_SIZE, after, delCursor, server, true);
+      const result: MessageListResult = await this.readSyncPage(server, PAGE_SIZE, after, delCursor, true);
       if (!this.attemptCurrent(server.id, version, epoch)) {
         return '';
       }
@@ -436,9 +492,11 @@ export class NotifySyncService {
           return tr($r('app.string.nsync_history_save_failed'));
         }
       }
+      if (!this.attemptCurrent(server.id, version, epoch)) return '';
       if (await this.applyDeletionExtraIds(sourceKey, result)) {
         this.publishRevision();
       }
+      if (!this.attemptCurrent(server.id, version, epoch)) return '';
       if (result.hasDeletions) {
         delCursor = result.delCursor;
       }
@@ -499,7 +557,7 @@ export class NotifySyncService {
     }
 
     while (this.attemptCurrent(server.id, version, epoch) && delHasMore) {
-      const result: MessageListResult = await svc.getMessages(null, 0, 0, 0, delCursor, server, false);
+      const result: MessageListResult = await this.readSyncPage(server, 0, 0, delCursor, false);
       if (!this.attemptCurrent(server.id, version, epoch)) {
         return '';
       }
@@ -509,6 +567,7 @@ export class NotifySyncService {
       if (await this.applyDeletionExtraIds(sourceKey, result)) {
         this.publishRevision();
       }
+      if (!this.attemptCurrent(server.id, version, epoch)) return '';
       if (result.hasDeletions) {
         delCursor = result.delCursor;
       }

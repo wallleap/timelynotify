@@ -122,6 +122,14 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
   node --test scripts/notify-history-scope.test.cjs scripts/selection-actions.test.cjs scripts/selected-export.test.cjs
 ```
 
+## 手动删除让同步读取优先退出
+
+- 用测试服务故意延迟后台消息页 GET 和纯删除流水页 GET。分别确认单条、整组、多选和清空，在读请求仍挂起时检查删除已开始。对照 HiLog 的 `manual_delete_sync_wait_ms`、`cancelled_reads` 和 `manual_delete_work_ms` 区分让出与删除事务耗时。
+- 分别挂起本地页写入和已发出的迁移远端删除批次，确认手动删除等正在执行的写操作结束，随后才继续。连续确认两笔删除时，最后一笔结束后才能恢复同步。迟到的旧页不能写回通知、推进消息或墓碑游标、发布网络错误或进入退避。
+- 用解密失败且属于当前服务器实例的通知复查远端校验和失败保留。远端校验及删除请求仍等待真实结果。
+
+`scripts/http-read-cancellation.test.cjs` 执行真实 HTTP 封装并模拟迟到回调、超时和主动取消。`scripts/deletion-cursor.test.cjs` 执行同步服务，验证两种读取取消、游标恢复、重叠删除和活动写入边界。设备验收用于确认 NetworkKit 实际中止行为与删除耗时。
+
 ## 通知列表自动分页验收
 
 - 使用超过 500 条的平铺历史、超过 50 条命中的关键词，以及分组模式下超过 500 条的空关键词预览。分别在距已加载卡片末尾约一屏时观察是否开始预读。末屏覆盖顶部栏或底部导航时，仍按当前可视卡片数估算距离。

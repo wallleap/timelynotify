@@ -3,7 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { ServerManager } from './ServerManager';
 import { ServerEntry } from '../model/ServerEntry';
-import { HttpResponse, HttpUtil } from '../utils/HttpUtil';
+import { HttpGetCancellation, HttpResponse, HttpUtil } from '../utils/HttpUtil';
 import { AppContextStore } from '../common/AppContextStore';
 import { NotifyMessage } from '../model/NotifyMessage';
 import { DOMAIN } from '../common/Constant';
@@ -281,10 +281,13 @@ export class NotifyMessageService {
   // deletedSince：删除流水游标，响应顶层附带 deletions 信封；0 为首同步基线（空墓碑 + 当前最大游标）
   async getMessages(context: common.Context | null = null, since: number = 0,
     limit: number = 100, after: number = 0, deletedSince: number = 0,
-    server: ServerEntry | null = null, includeAfterCursor: boolean = false): Promise<MessageListResult> {
+    server: ServerEntry | null = null, includeAfterCursor: boolean = false,
+    cancellation?: HttpGetCancellation): Promise<MessageListResult> {
     const result = new MessageListResult();
 
+    if (cancellation?.isCancelled()) return result;
     await ServerManager.getInstance().ensureLoaded();
+    if (cancellation?.isCancelled()) return result;
     let deviceKey: string = '';
     let baseURL: string = '';
     let activeServer: ServerEntry | null = server;
@@ -302,6 +305,7 @@ export class NotifyMessageService {
     }
 
     const clientToken: string = await this.getEffectiveClientToken(context, server);
+    if (cancellation?.isCancelled()) return result;
     if (!clientToken || clientToken.length === 0) {
       result.errorMsg = tr($r('app.string.nfetch_token_unset_hint'));
       return result;
@@ -340,7 +344,9 @@ export class NotifyMessageService {
     const headers: Record<string, string> = {
       'X-Gotify-Key': clientToken,
     };
-    const resp: HttpResponse<GotifyMessageResponse> = await HttpUtil.get<GotifyMessageResponse>(fullURL, headers);
+    const resp: HttpResponse<GotifyMessageResponse> =
+      await HttpUtil.get<GotifyMessageResponse>(fullURL, headers, undefined, cancellation);
+    if (resp.cancelled || cancellation?.isCancelled()) return result;
 
     if (resp.code === 401) {
       result.errorMsg = tr($r('app.string.nfetch_token_invalid_hint'));
@@ -371,6 +377,8 @@ export class NotifyMessageService {
     if (activeServer) {
       const encryption: EncryptionConfig = await EncryptionConfigService.get(context, activeServer.id);
       for (let i: number = 0; i < result.messages.length; i++) {
+        // 让出后不再起下一条解密；调用方会丢弃本次页结果。
+        if (cancellation?.isCancelled()) return result;
         const message: NotifyMessage = result.messages[i];
         message.deviceKey = deviceKey;
         if (message.ciphertext.length === 0) {
@@ -396,6 +404,7 @@ export class NotifyMessageService {
       }
     }
 
+    if (cancellation?.isCancelled()) return result;
     // 解析 paging.hasMore（after 增量翻页用）
     const pagingVal: Object | undefined = raw['paging'];
     if (pagingVal && typeof pagingVal === 'object') {

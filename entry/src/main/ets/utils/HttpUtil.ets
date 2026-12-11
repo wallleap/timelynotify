@@ -28,6 +28,13 @@ export class HttpResponse<T extends Object> {
   // HTTP code=0 时保留系统网络错误码，供页面诊断；不包含 URL、鉴权或响应正文。
   networkErrorCode: number = 0;
   elapsedMs: number = 0;
+  cancelled: boolean = false;
+}
+
+/** 单次 GET 的取消入口；已经取消时，订阅须同步通知。 */
+export interface HttpGetCancellation {
+  isCancelled(): boolean;
+  subscribe(onCancel: () => void): () => void;
 }
 
 /** 将系统连接错误转换为可展示的安全文案，未知错误仍保留数字码供设备间比对。 */
@@ -110,9 +117,10 @@ export class HttpUtil {
   static async get<T extends Object>(
     fullURL: string,
     headers?: Record<string, string>,
-    readTimeoutMs: number = HttpUtil.TIMEOUT_MS
+    readTimeoutMs: number = HttpUtil.TIMEOUT_MS,
+    cancellation?: HttpGetCancellation
   ): Promise<HttpResponse<T>> {
-    return HttpUtil.request<T>(fullURL, http.RequestMethod.GET, headers, undefined, readTimeoutMs);
+    return HttpUtil.request<T>(fullURL, http.RequestMethod.GET, headers, undefined, readTimeoutMs, cancellation);
   }
 
   // DELETE 请求（无 body）
@@ -128,13 +136,19 @@ export class HttpUtil {
     method: http.RequestMethod,
     headers?: Record<string, string>,
     body?: string,
-    readTimeoutMs: number = HttpUtil.TIMEOUT_MS
+    readTimeoutMs: number = HttpUtil.TIMEOUT_MS,
+    cancellation?: HttpGetCancellation
   ): Promise<HttpResponse<T>> {
+    const result = new HttpResponse<T>();
+    if (cancellation?.isCancelled()) {
+      result.cancelled = true;
+      return result;
+    }
     const httpRequest = http.createHttp();
     const url: string = fullURL;
-    const result = new HttpResponse<T>();
     const startedAt: number = Date.now();
     let deadlineTimer: number = -1;
+    let unsubscribe: (() => void) | undefined;
     let destroyed: boolean = false;
     // 超时与 finally 共用一次释放，避免取消回调触发后重复销毁原生对象。
     const destroyRequest = (): void => {
@@ -173,14 +187,27 @@ export class HttpUtil {
 
     try {
       const totalTimeoutMs: number = Math.max(HttpUtil.TIMEOUT_MS, readTimeoutMs);
-      const deadline: Promise<http.HttpResponse> = new Promise<http.HttpResponse>((_resolve, reject) => {
+      const stop: Promise<http.HttpResponse | null> = new Promise<http.HttpResponse | null>((resolve, reject) => {
         deadlineTimer = setTimeout(() => {
           // 先结束等待再中止原生请求，取消产生的异常由 race 同时接管。
           reject(new HttpDeadlineError('HTTP request deadline exceeded'));
           destroyRequest();
         }, totalTimeoutMs);
+        unsubscribe = cancellation?.subscribe(() => {
+          // 先结束应用层等待，即使 SDK 的请求 Promise 在销毁后仍迟迟不返回。
+          resolve(null);
+          destroyRequest();
+        });
       });
-      const response: http.HttpResponse = await Promise.race([httpRequest.request(url, options), deadline]);
+      if (cancellation?.isCancelled()) {
+        result.cancelled = true;
+        return result;
+      }
+      const response: http.HttpResponse | null = await Promise.race([httpRequest.request(url, options), stop]);
+      if (response === null || cancellation?.isCancelled()) {
+        result.cancelled = true;
+        return result;
+      }
 
       if (response.responseCode >= 200 && response.responseCode < 300) {
         result.code = response.responseCode;
@@ -198,6 +225,10 @@ export class HttpUtil {
         result.message = `HTTP ${response.responseCode}`;
       }
     } catch (err) {
+      if (cancellation?.isCancelled()) {
+        result.cancelled = true;
+        return result;
+      }
       result.code = 0;
       result.networkErrorCode = networkErrorCode(err);
       result.message = formatNetworkFailure(result.networkErrorCode);
@@ -205,6 +236,7 @@ export class HttpUtil {
       hilog.error(DOMAIN, TAG, 'HTTP 连接失败：code=%{public}d elapsedMs=%{public}d',
         result.networkErrorCode, Date.now() - startedAt);
     } finally {
+      unsubscribe?.();
       if (deadlineTimer >= 0) clearTimeout(deadlineTimer);
       result.elapsedMs = Date.now() - startedAt;
       destroyRequest();
