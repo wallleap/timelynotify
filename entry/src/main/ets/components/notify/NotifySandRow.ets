@@ -49,7 +49,7 @@ export interface NotifySandTarget {
 /** 主列表和搜索层可能同时持有同一身份的节点，按表面分开登记。 */
 export class NotifySandController {
   private visibleRows: Map<string, NotifySandTarget> = new Map<string, NotifySandTarget>();
-  private active: NotifySandTarget | null = null;
+  private activeTargets: Set<NotifySandTarget> = new Set<NotifySandTarget>();
 
   update(key: string, target: NotifySandTarget, visible: boolean): void {
     if (visible) {
@@ -64,24 +64,25 @@ export class NotifySandController {
   }
 
   isPlaying(): boolean {
-    return this.active !== null;
+    return this.activeTargets.size > 0;
   }
 
   cancel(): void {
-    this.active?.cancel();
+    const active: NotifySandTarget[] = Array.from(this.activeTargets);
+    active.forEach((target: NotifySandTarget) => target.cancel());
     this.visibleRows.forEach((target: NotifySandTarget) => target.cancel());
   }
 
   async play(key: string, target: NotifySandTarget, snapshot: NotifySandSnapshot): Promise<void> {
-    if (this.active !== null || this.find(key) !== target) {
+    if (this.activeTargets.has(target) || this.find(key) !== target) {
       snapshot.release();
       return;
     }
-    this.active = target;
+    this.activeTargets.add(target);
     try {
       await target.play(snapshot);
     } finally {
-      this.active = null;
+      this.activeTargets.delete(target);
     }
   }
 }

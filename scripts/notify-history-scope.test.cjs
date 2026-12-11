@@ -27,6 +27,7 @@ function fixture(t) {
   const model = evaluate(read('model/NotifyMessage.ets'), { '../common/AppContextStore': app });
   const serverModel = evaluate(read('model/ServerEntry.ets'));
   const selection = evaluate(read('components/notify/NotifySelectionUtils.ets'), { '../../utils/NotifyIdentity': identity });
+  const viewTypes = evaluate(read('components/notify/NotifyViewTypes.ets'), { '../../utils/NotifyIdentity': identity });
   const log = { info() {}, warn() {}, error() {} };
   const cache = evaluate(read('services/MessageCacheStore.ets') + '\nexport { SQL_CREATE_MSG };', {
     '@kit.ArkData': {}, '@kit.PerformanceAnalysisKit': { hilog: log }, '../common/AppContextStore': app,
@@ -82,6 +83,7 @@ function fixture(t) {
     'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction', 'deleteManualIds', 'finishManualDeletion',
     'applySingleDeleteSnapshot',
     'captureManualDeleteRequest', 'isManualDeleteUiCurrent', 'isManualDeleteConfirmationCurrent',
+    'orderedManualDeleteSandCandidates', 'prepareManualDeleteSandBatch', 'playManualDeleteSandBatch',
     'confirmDeleteAll', 'confirmDeleteGroup', 'confirmDeleteSelected', 'confirmDeleteOne',
     'toggleSelect', 'setSelected', 'enterEditMode', 'exitEditMode', 'openMessageDetail',
     'reconcileSelectedIdsAfterRefresh'];
@@ -94,7 +96,15 @@ function fixture(t) {
   const { View } = evaluate(`class View { ${methods} }; exports.View=View;`, {}, {
     MessageCacheStore: cache.MessageCacheStore, ServerManager: { getInstance: () => manager },
     ...identity, ...selection, ServerEntry: serverModel.ServerEntry,
-    setTimeout: () => 0, showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
+    buildNotifySections: viewTypes.buildNotifySections,
+    MANUAL_DELETE_SAND_MAX_PARALLEL: 8, MANUAL_DELETE_SAND_STAGGER_MS: 60,
+    setTimeout: fn => {
+      // 详情面板里的真实布局定时器在 Node 替身中没有可用对象，不能同步执行；
+      // 批量删除沙化接续的回调命名固定，测试可精确放行而不改变其它页面时序。
+      if (typeof fn === 'function' && fn.name === 'runDeleteSand') fn();
+      return 0;
+    },
+    showToast: (_ctx, res) => state.notices.push(res.id), SEARCH_PAGE_SIZE: 50,
     FLAT_PAGE_SIZE: 500, hilog: log, DOMAIN: 0, TAG: 'test',
     NotifyContextAction: { SelectGroup: 'select-group' },
     NotifySyncService: { getInstance: () => ({ getErrors: () => new Map(),
@@ -829,6 +839,146 @@ test('单删失败释放快照并保留原卡片', async t => {
   assert.equal(stopped, 1);
   assert.equal(f.view.messages.length, 1);
   assert.equal(f.state.notices.at(-1), 'app.string.notify_delete_failed_retry');
+});
+
+/** 构造批量删除沙化替身；key 精确映射到独立目标，便于断言部分成功和播放并发。 */
+function installBatchSand(f) {
+  const targets = new Map();
+  const records = [];
+  const snapshots = new Map();
+  const animations = new Map();
+  f.view.sandController = {
+    isPlaying: () => false,
+    find: key => targets.get(key),
+    play: (key, row, image) => {
+      assert.equal(row, targets.get(key));
+      assert.equal(image, snapshots.get(key));
+      const record = records.find(item => item.key === key);
+      record.played = true;
+      record.cueVisibleAtPlay = record.cueVisible;
+      const pending = deferred();
+      animations.set(key, pending);
+      return pending.promise;
+    }
+  };
+  return {
+    records,
+    animations,
+    add(key) {
+      const snapshot = { release: () => { const record = records.find(item => item.key === key); record.released = true; } };
+      snapshots.set(key, snapshot);
+      const record = { key, cueVisible: false, stopped: false, released: false, played: false, cueVisibleAtPlay: null };
+      records.push(record);
+      targets.set(key, {
+        beginPending: () => { record.cueVisible = true; return () => { record.cueVisible = false; record.stopped = true; }; },
+        capture: async () => snapshot
+      });
+    },
+    async finish() {
+      animations.forEach(pending => pending.resolve());
+      await new Promise(setImmediate); await new Promise(setImmediate);
+      await new Promise(setImmediate); await new Promise(setImmediate);
+    }
+  };
+}
+
+test('多选删除部分远端失败时只播放成功卡片并释放失败快照', async t => {
+  const f = await snapshotFixture(t);
+  f.add(f.a, 2, 2); await f.view.refreshVisibleAfterSyncPage(1);
+  const a2Identity = JSON.stringify([f.a, 2]);
+  f.db.prepare('UPDATE notify_message SET encrypted=1,ciphertext=?,title=?,body=? WHERE id=2').run(
+    'fictional-ciphertext', f.model.encryptionTitleVariants()[0], f.model.decryptionBodyVariants()[0]);
+  f.state.remoteHandler.deleteMessage = async id => id === 1 ? '' : 'fictional remote failure';
+  const sand = installBatchSand(f);
+  sand.add(`list:${f.aIdentity}`); sand.add(`list:${a2Identity}`);
+  const entries = f.view.prepareManualDeleteSandBatch([f.aIdentity, a2Identity], null);
+  assert.equal(entries.length, 2);
+  assert.equal(sand.records.every(item => item.cueVisible), true);
+  const request = f.view.captureManualDeleteRequest([f.aIdentity, a2Identity], null, 2);
+  const outcome = await f.view.deleteManualIds(request.ids, request.groupKey, request);
+  assert.equal(outcome.remoteFailed, 1);
+  assert.deepEqual(Array.from(outcome.deletedIds), [f.aIdentity]);
+  const playing = f.view.playManualDeleteSandBatch(entries, outcome, request);
+  await new Promise(setImmediate); await new Promise(setImmediate);
+  const success = sand.records.find(item => item.key === `list:${f.aIdentity}`);
+  const failed = sand.records.find(item => item.key === `list:${a2Identity}`);
+  assert.equal(success.played, true);
+  assert.equal(success.cueVisibleAtPlay, false);
+  assert.equal(failed.played, false);
+  assert.equal(failed.released, true);
+  assert.equal(failed.stopped, true);
+  let settled = false; playing.then(() => { settled = true; });
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  await sand.finish(); await playing;
+  assert.equal(settled, true);
+});
+
+test('折叠分组卡按真实行键播放，成员部分失败时保持原卡片', async t => {
+  const f = await snapshotFixture(t);
+  f.add(f.a, 2, 2); f.view.groupEnabled = true; await f.view.refreshVisibleAfterSyncPage(1);
+  const rowKey = 'list:group-card:g:2:2';
+  const full = installBatchSand(f); full.add(rowKey);
+  const request = f.view.captureManualDeleteRequest(null, 'g', 2);
+  const entries = f.view.prepareManualDeleteSandBatch(null, 'g');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].rowKey, rowKey);
+  const outcome = await f.view.deleteManualIds(null, 'g', request);
+  assert.equal(outcome.deletedIds.length, 2);
+  const playing = f.view.playManualDeleteSandBatch(entries, outcome, request);
+  await new Promise(setImmediate); await new Promise(setImmediate);
+  assert.equal(full.records[0].played, true);
+  await full.finish(); await playing;
+
+  const f2 = await snapshotFixture(t);
+  f2.add(f2.a, 2, 2); f2.view.groupEnabled = true; await f2.view.refreshVisibleAfterSyncPage(1);
+  f2.db.prepare('UPDATE notify_message SET encrypted=1,ciphertext=?,title=?,body=? WHERE id=2').run(
+    'fictional-ciphertext', f2.model.encryptionTitleVariants()[0], f2.model.decryptionBodyVariants()[0]);
+  f2.state.remoteHandler.deleteMessage = async id => id === 1 ? '' : 'fictional remote failure';
+  const partial = installBatchSand(f2); partial.add(rowKey);
+  const request2 = f2.view.captureManualDeleteRequest(null, 'g', 2);
+  const entries2 = f2.view.prepareManualDeleteSandBatch(null, 'g');
+  const outcome2 = await f2.view.deleteManualIds(null, 'g', request2);
+  assert.deepEqual(Array.from(outcome2.deletedIds), [f2.aIdentity]);
+  await f2.view.playManualDeleteSandBatch(entries2, outcome2, request2);
+  assert.equal(partial.records[0].played, false);
+  assert.equal(partial.records[0].released, true);
+  assert.equal(partial.records[0].stopped, true);
+});
+
+test('沙化控制器允许多个目标并发播放，结束后逐项目释放播放状态', async () => {
+  const controllerSource = read('components/notify/NotifySandRow.ets');
+  const start = controllerSource.indexOf('export class NotifySandController');
+  const end = controllerSource.indexOf('/** Canvas 只负责绘制');
+  const { NotifySandController } = evaluate(
+    controllerSource.slice(start, end).replace('export class', 'class') + '\nexports.NotifySandController=NotifySandController;');
+  const controller = new NotifySandController();
+  let playingCount = 0; let maxCount = 0; const completions = [];
+  for (const key of ['list:a', 'list:b', 'list:c']) {
+    const gate = deferred();
+    const target = {
+      beginPending: () => () => {}, capture: async () => null,
+      play: async () => { playingCount++; maxCount = Math.max(maxCount, playingCount); await gate.promise;
+        playingCount--; completions.push(key); },
+      cancel: () => {}
+    };
+    controller.update(key, target, true);
+    const snapshot = { release: () => assert.fail('有效目标不能提前释放快照') };
+    controller.play(key, target, snapshot);
+    if (key === 'list:c') {
+      await new Promise(setImmediate); await new Promise(setImmediate);
+      assert.equal(maxCount, 3);
+      assert.equal(controller.isPlaying(), true);
+    }
+    controller[`gate${key}`] = gate;
+  }
+  controller['gatelist:a'].resolve(); await new Promise(setImmediate);
+  assert.deepEqual(completions, ['list:a']);
+  assert.equal(controller.isPlaying(), true);
+  controller['gatelist:b'].resolve(); controller['gatelist:c'].resolve();
+  await new Promise(setImmediate); await new Promise(setImmediate);
+  assert.equal(controller.isPlaying(), false);
+  assert.deepEqual(new Set(completions), new Set(['list:a', 'list:b', 'list:c']));
 });
 
 test('单删后可信快照只扣原行和对应组计数，一般无需回查全部分组', async t => {

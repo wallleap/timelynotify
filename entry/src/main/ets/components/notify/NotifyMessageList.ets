@@ -169,16 +169,14 @@ export struct NotifyMessageList {
           });
         } else if (row.type === NOTIFY_LIST_ROW_GROUP_CARD && row.section !== null) {
           ListItem() {
-            NotifyContextMenu({
-              message: row.section!.messages[0], grouped: true,
-              groupKey: row.section!.groupKey, groupTotal: row.section!.total,
-              scope: this.contextMenuScope,
-              disabled: this.isEditing || this.contextMenuDisabled,
-              onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.onContextAction(action, target),
-              content: (): void => { this.contextGroupCard(row); }
+            NotifySandRow({
+              // 折叠分组卡独立登记；整组或组内消息全部删除时可复用同一沙化擦除。
+              rowKey: `list:${row.key}`,
+              spaceAfter: row.spaceAfter,
+              controller: this.sandController,
+              content: (): void => { this.groupCardContent(row); }
             });
           }
-          .margin({ bottom: row.spaceAfter })
           .swipeAction({
             end: {
               builder: () => {
@@ -379,6 +377,19 @@ export struct NotifyMessageList {
       onHeightChange: (height: number) => this.onHeightChange(row.section!.groupKey, height),
       onOpenUrl: (url: string) => this.onOpenUrl(url),
       onCopyCode: (code: string) => this.onCopyCode(code)
+    });
+  }
+
+  /** 折叠分组卡仍包长按菜单；沙化行只负责截图和擦除，不改变菜单层级。 */
+  @Builder
+  private groupCardContent(row: NotifyListRow) {
+    NotifyContextMenu({
+      message: row.section!.messages[0], grouped: true,
+      groupKey: row.section!.groupKey, groupTotal: row.section!.total,
+      scope: this.contextMenuScope,
+      disabled: this.isEditing || this.contextMenuDisabled,
+      onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.onContextAction(action, target),
+      content: (): void => { this.contextGroupCard(row); }
     });
   }
 

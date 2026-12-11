@@ -61,7 +61,7 @@ import { NotifyClickSettingsService } from '../services/NotifyClickSettingsServi
 import showToast from '../components/showToast';
 import { KEY_ANTI_PEEP_BLUR } from '../services/AntiPeepService';
 import { NotifyContextAction, NotifyContextMenu, NotifyContextTarget } from '../components/notify/NotifyContextMenu';
-import { buildNotifyCopyText, NotifySection } from '../components/notify/NotifyViewTypes';
+import { buildNotifyCopyText, buildNotifySections, NotifySection } from '../components/notify/NotifyViewTypes';
 import {
   areGroupMessagesSelected,
   hasSelectedMessage,
@@ -135,6 +135,23 @@ interface ManualDeleteRequest {
   detailVisible: boolean;
 }
 
+/** 批量删除沙化的视觉候选；折叠分组的 identity 为合成卡片键，memberIds 记录代表内容。 */
+interface ManualDeleteSandCandidate {
+  identity: string;
+  memberIds: string[];
+}
+
+/** 批量删除确认后登记的一个可见沙化目标；memberIds 只用于判断实际删除结果。 */
+interface ManualDeleteSandEntry {
+  rowKey: string;
+  identity: string;
+  memberIds: string[];
+  target: NotifySandTarget;
+  stopWaitingCue: () => void;
+  snapshotPromise: Promise<NotifySandSnapshot | null>;
+  snapshot: NotifySandSnapshot | null;
+}
+
 /** 入场期间先暂存空词首屏，待共享内容过渡结束后按原请求身份交接。 */
 interface SearchEntryPage {
   seq: number;
@@ -173,6 +190,10 @@ const SEARCH_EXPAND_RANGE: number = 240;
 const SEARCH_SCROLL_SAMPLE_MS: number = 16;
 const SEARCH_PAGE_SIZE: number = 50;
 const SEARCH_DEBOUNCE_MS: number = 250;
+// 批量删除沙化同时播放的上限；超出上限的卡片不再截图，随收尾刷新直接补位。
+const MANUAL_DELETE_SAND_MAX_PARALLEL: number = 8;
+// 多张卡片依次起播的间隔，让整批像一阵风接续扫过而不堆在同一帧初始化 Canvas。
+const MANUAL_DELETE_SAND_STAGGER_MS: number = 60;
 // 搜索列表长距离跳底也只平滑滚动最后五项，避免遍历全部结果的长动画。
 const SEARCH_BOTTOM_SMOOTH_RANGE: number = 5;
 
@@ -4204,6 +4225,145 @@ export struct NotifyView {
     }
   }
 
+  /** 按当前列表视觉顺序生成批量删除候选身份；离屏或未加载项不截图，仍走原刷新收尾。 */
+  private orderedManualDeleteSandCandidates(ids: string[] | null,
+    groupKey: string | null): ManualDeleteSandCandidate[] {
+    const searchSurface: boolean = this.isSearchPreviewVisible();
+    const source: NotifyMessage[] = searchSurface ? this.searchResults.slice() : this.messages.slice();
+    const sections: NotifySection[] = searchSurface || !this.groupEnabled ? [] :
+      buildNotifySections(source, this.groupTotals, true);
+    const candidates: ManualDeleteSandCandidate[] = [];
+    const wantsMessage = (message: NotifyMessage): boolean => {
+      const identity: string = notifyIdentity(message);
+      if (ids !== null) {
+        return ids.indexOf(identity) >= 0;
+      }
+      if (groupKey !== null) {
+        return message.group === groupKey;
+      }
+      return true;
+    };
+    if (!searchSurface && this.groupEnabled) {
+      for (let i: number = 0; i < sections.length; i++) {
+        const section: NotifySection = sections[i];
+        if (!section.grouped) {
+          const identity: string = notifyIdentity(section.messages[0]);
+          if (wantsMessage(section.messages[0])) {
+            candidates.push({ identity, memberIds: [identity] });
+          }
+          continue;
+        }
+        if (groupKey !== null && section.groupKey !== groupKey) {
+          continue;
+        }
+        if (this.expandedGroups.indexOf(section.groupKey) >= 0) {
+          for (let j: number = 0; j < section.messages.length; j++) {
+            const identity: string = notifyIdentity(section.messages[j]);
+            if (wantsMessage(section.messages[j])) {
+              candidates.push({ identity, memberIds: [identity] });
+            }
+          }
+        } else {
+          // 折叠卡片代表整组；只要至少一条已加载内容属于目标，就允许整张卡播放一次。
+          const members: string[] = section.messages.filter((message: NotifyMessage) =>
+            wantsMessage(message)).map((message: NotifyMessage) => notifyIdentity(message));
+          if (members.length > 0) {
+            candidates.push({ identity: `group:${section.groupKey}:${section.total}:${section.messages.length}`, memberIds: members });
+          }
+        }
+      }
+      return candidates;
+    }
+    for (let i: number = 0; i < source.length; i++) {
+      const identity: string = notifyIdentity(source[i]);
+      if (wantsMessage(source[i])) {
+        candidates.push({ identity, memberIds: [identity] });
+      }
+    }
+    return candidates;
+  }
+
+  /** 确认后先登记可见卡片并启动少量等待沙粒；截图与删除并行，不阻塞数据库事务。 */
+  private prepareManualDeleteSandBatch(ids: string[] | null, groupKey: string | null): ManualDeleteSandEntry[] {
+    const entries: ManualDeleteSandEntry[] = [];
+    const searchSurface: boolean = this.isSearchPreviewVisible();
+    const candidates: ManualDeleteSandCandidate[] = this.orderedManualDeleteSandCandidates(ids, groupKey);
+    const registeredKeys: Set<string> = new Set<string>();
+    for (let i: number = 0; i < candidates.length; i++) {
+      const candidate: string = candidates[i].identity;
+      const memberIds: string[] = candidates[i].memberIds;
+      const isGroupCard: boolean = candidate.indexOf('group:') === 0;
+      const rowKey: string = isGroupCard ? `list:group-card:${candidate.substring(6)}` :
+        `${searchSurface ? 'search' : 'list'}:${candidate}`;
+      if (registeredKeys.has(rowKey)) {
+        continue;
+      }
+      registeredKeys.add(rowKey);
+      const target: NotifySandTarget | undefined = this.sandController?.find(rowKey);
+      if (!target) {
+        continue;
+      }
+      const stopWaitingCue: (() => void) | undefined = target.beginPending();
+      const snapshotPromise: Promise<NotifySandSnapshot | null> | undefined = target.capture();
+      if (!stopWaitingCue || !snapshotPromise) {
+        continue;
+      }
+      entries.push({ rowKey, identity: candidate, memberIds, target, stopWaitingCue, snapshotPromise, snapshot: null });
+      // 批量目标可能覆盖整屏以外的大量历史，但截图和 Canvas 初始化只保留前几张可见卡片。
+      if (entries.length >= MANUAL_DELETE_SAND_MAX_PARALLEL) {
+        break;
+      }
+    }
+    return entries;
+  }
+
+  /** 删除完成后只对实际成功且仍属于原界面的目标播放；失败或离屏卡片释放截图并保持原样。 */
+  private async playManualDeleteSandBatch(entries: ManualDeleteSandEntry[], outcome: ManualDeleteResult,
+    request: ManualDeleteRequest): Promise<void> {
+    if (entries.length === 0) {
+      return;
+    }
+    const deleted: Set<string> = new Set<string>(outcome.deletedIds);
+    const uiCurrent: boolean = this.isManualDeleteUiCurrent(request);
+    const playable: ManualDeleteSandEntry[] = [];
+    for (let i: number = 0; i < entries.length; i++) {
+      const entry: ManualDeleteSandEntry = entries[i];
+      const snapshot: NotifySandSnapshot | null = await entry.snapshotPromise;
+      entry.snapshot = snapshot;
+      const succeeded: boolean = entry.memberIds.every((identity: string) => deleted.has(identity));
+      // 折叠分组卡只在已加载代表内容全部删除成功时播放，避免部分失败后卡片先完整消失。
+      if (uiCurrent && succeeded && snapshot) {
+        playable.push(entry);
+      } else {
+        entry.stopWaitingCue();
+        snapshot?.release();
+      }
+    }
+    const plays: Promise<void>[] = [];
+    for (let i: number = 0; i < playable.length; i++) {
+      if (i >= MANUAL_DELETE_SAND_MAX_PARALLEL) {
+        playable[i].stopWaitingCue();
+        playable[i].snapshot?.release();
+        playable[i].snapshot = null;
+        continue;
+      }
+      const entry: ManualDeleteSandEntry = playable[i];
+      entry.stopWaitingCue();
+      const snapshot: NotifySandSnapshot | null = entry.snapshot;
+      if (!snapshot) {
+        continue;
+      }
+      entry.snapshot = null;
+      plays.push(new Promise<void>((resolve: () => void) => {
+        const runDeleteSand: () => void = () => {
+          this.sandController.play(entry.rowKey, entry.target, snapshot).then(() => resolve(), () => resolve());
+        };
+        setTimeout(runDeleteSand, i * MANUAL_DELETE_SAND_STAGGER_MS);
+      }));
+    }
+    await Promise.all(plays);
+  }
+
   /** 只在当前完整快照仍可信时扣减已确认删除的一行和所在组的计数。 */
   private applySingleDeleteSnapshot(message: NotifyMessage, request: ManualDeleteRequest,
     revision: number, grouped: boolean): boolean {
@@ -4317,7 +4477,9 @@ export struct NotifyView {
         return;
       }
       showToast(uiCtx, $r('app.string.notify_deleting_count', count));
+      const sandBatch: ManualDeleteSandEntry[] = this.prepareManualDeleteSandBatch(null, section.groupKey);
       const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.playManualDeleteSandBatch(sandBatch, outcome, request);
       await this.finishManualDeletion(outcome, uiCtx, request);
     });
   }
@@ -4342,7 +4504,9 @@ export struct NotifyView {
       if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
+      const sandBatch: ManualDeleteSandEntry[] = this.prepareManualDeleteSandBatch(request.ids, null);
       const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.playManualDeleteSandBatch(sandBatch, outcome, request);
       await this.finishManualDeletion(outcome, uiCtx, request);
     });
   }
@@ -4363,7 +4527,9 @@ export struct NotifyView {
         return;
       }
       showToast(uiCtx, $r('app.string.notify_deleting_count', request.expectedCount));
+      const sandBatch: ManualDeleteSandEntry[] = this.prepareManualDeleteSandBatch(null, null);
       const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
+      await this.playManualDeleteSandBatch(sandBatch, outcome, request);
       await this.finishManualDeletion(outcome, uiCtx, request);
     });
   }
