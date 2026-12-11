@@ -80,6 +80,7 @@ function fixture(t) {
     'deleteManualIdsWhileSyncPaused', 'updateSyncErrorPresentation', 'needGuideToConfig',
     'toggleAllSelection', 'canApplySelectionAction', 'setGroupSelection',
     'presentListReadFailure', 'loadMoreInGroup', 'handleContextAction', 'deleteManualIds', 'finishManualDeletion',
+    'applySingleDeleteSnapshot',
     'captureManualDeleteRequest', 'isManualDeleteUiCurrent', 'isManualDeleteConfirmationCurrent',
     'confirmDeleteAll', 'confirmDeleteGroup', 'confirmDeleteSelected', 'confirmDeleteOne',
     'toggleSelect', 'setSelected', 'enterEditMode', 'exitEditMode', 'openMessageDetail',
@@ -761,6 +762,94 @@ test('组对象在确认期间被外部修改，不把原g组删除改成后来h
   const section = { groupKey: 'g', total: 1 }; f.view.confirmDeleteGroup(section); section.groupKey = 'h';
   answer.resolve(true); await new Promise(setImmediate);
   assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+});
+
+test('搜索单删等待同步时先显示起势，事务成功后才擦除并移除结果', async t => {
+  const f = await snapshotFixture(t);
+  const animation = deferred();
+  const entered = deferred();
+  const sync = deferred();
+  f.state.syncHold = sync.promise;
+  f.view.searchActive = true;
+  f.view.searchResults = [f.view.messages[0]];
+  const snapshot = { release() { assert.fail('已播放的快照由动效释放'); } };
+  let cueVisible = false;
+  const target = {
+    beginPending: () => {
+      cueVisible = true;
+      return () => { cueVisible = false; };
+    },
+    capture: async () => snapshot
+  };
+  f.view.sandController = {
+    isPlaying: () => false,
+    find: () => target,
+    play: async (key, row, image) => {
+      assert.equal(key, 'search:' + f.aIdentity);
+      assert.equal(row, target);
+      assert.equal(image, snapshot);
+      assert.equal(cueVisible, false);
+      assert.equal(f.db.prepare('SELECT device_key FROM notify_message').get().device_key, f.b);
+      entered.resolve();
+      await animation.promise;
+    }
+  };
+  const answer = openDeleteConfirmation(f, 'one');
+  answer.resolve(true);
+  await new Promise(setImmediate);
+  assert.equal(cueVisible, true);
+  assert.equal(f.state.transactions, 0);
+  assert.equal(f.view.searchResults.length, 1);
+  sync.resolve();
+  await entered.promise;
+  assert.equal(f.view.searchResults.length, 1);
+  animation.resolve();
+  await new Promise(setImmediate);
+  assert.equal(f.view.searchResults.length, 0);
+});
+
+test('单删失败释放快照并保留原卡片', async t => {
+  const f = await snapshotFixture(t);
+  let released = 0;
+  let stopped = 0;
+  const target = {
+    beginPending: () => () => stopped++,
+    capture: async () => ({ release: () => released++ })
+  };
+  f.view.sandController = {
+    isPlaying: () => false,
+    find: () => target,
+    play: () => assert.fail('删除失败不能播放')
+  };
+  f.view.deleteManualIds = async () => ({ deletedIds: [], remoteFailed: 0, localFailed: true });
+  const answer = openDeleteConfirmation(f, 'one');
+  answer.resolve(true);
+  await new Promise(setImmediate);
+  assert.equal(released, 1);
+  assert.equal(stopped, 1);
+  assert.equal(f.view.messages.length, 1);
+  assert.equal(f.state.notices.at(-1), 'app.string.notify_delete_failed_retry');
+});
+
+test('单删后可信快照只扣原行和对应组计数，一般无需回查全部分组', async t => {
+  const f = await snapshotFixture(t);
+  f.view.groupEnabled = true;
+  const removed = f.view.messages[0];
+  f.view.messages.push(f.model.fromRaw({ id: 2, group: removed.group, date: new Date().toISOString() }));
+  f.view.groupTotals = new Map([[removed.group, 2], ['untouched', 160]]);
+  f.view.totalCachedCount = 162;
+  f.view.displayedSyncRevision = f.view.syncRevision;
+  const request = f.view.captureManualDeleteRequest([f.aIdentity], null, 1);
+  assert.equal(f.view.applySingleDeleteSnapshot(removed, request, f.view.syncRevision - 1, true), false);
+  assert.equal(f.view.totalCachedCount, 162);
+  assert.equal(f.view.applySingleDeleteSnapshot(removed, request, f.view.syncRevision, true), true);
+  assert.equal(f.view.groupTotals.get(removed.group), 1);
+  assert.equal(f.view.groupTotals.get('untouched'), 160);
+  assert.equal(f.view.totalCachedCount, 161);
+  assert.equal(f.view.messages.length, 1);
+  assert.equal(f.view.applySingleDeleteSnapshot(removed, request, f.view.syncRevision, true), false);
+  f.view.refreshVisibleAfterSyncPage = () => assert.fail('已局部交付无需重查全部分组');
+  await f.view.finishManualDeletion({ deletedIds: [f.aIdentity], remoteFailed: 0, localFailed: false }, {}, request, true);
 });
 
 for (const change of ['selection', 'detail', 'scope', 'hidden']) {

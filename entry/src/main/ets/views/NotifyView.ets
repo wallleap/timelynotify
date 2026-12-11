@@ -78,6 +78,8 @@ import { NotifyGroupStateUtils } from '../components/notify/NotifyGroupStateUtil
 import { NotifyMessageList } from '../components/notify/NotifyMessageList';
 import { NotifyListDataSource, NotifyListRow } from '../components/notify/NotifyListDataSource';
 import { isWithinNotifyPrefetchRange, NotifyPageCard, NotifyPageEntrance } from '../components/notify/NotifyPagination';
+import { NotifySandController, NotifySandRow, NotifySandSnapshot, NotifySandTarget } from
+  '../components/notify/NotifySandRow';
 import { NotifyMessageCard } from '../components/notify/NotifyMessageCard';
 import { ListStatusFooter } from '../components/ListStatusFooter';
 import { NotifyExportService } from '../services/NotifyExportService';
@@ -336,6 +338,7 @@ export struct NotifyView {
   // 刷新时保持已浏览的平铺历史深度，避免同步新消息后把旧页截掉。
   private flatLoadedLimit: number = FLAT_PAGE_SIZE;
   private flatPageEntrance: NotifyPageEntrance = new NotifyPageEntrance();
+  private sandController: NotifySandController = new NotifySandController();
   private loadQueued: boolean = false;
   private loadInFlight: boolean = false;
   private forceRefreshQueued: boolean = false;
@@ -486,6 +489,7 @@ export struct NotifyView {
       });
     this.loadExpandedGroups();
     this.onChange = (_list: ServerEntry[], _curId: string): void => {
+      this.sandController.cancel();
       this.cancelContextSelection();
       this.resetSearchBottomButton();
       this.suppressBottomButtonUntilUserScroll = false;
@@ -521,6 +525,7 @@ export struct NotifyView {
   }
 
   aboutToDisappear() {
+    this.sandController?.cancel();
     this.preserveDetailForNavigationRebuild();
     if (this.restoreDetailTimer >= 0) {
       clearTimeout(this.restoreDetailTimer);
@@ -952,13 +957,13 @@ export struct NotifyView {
         } else {
           LazyForEach(this.searchDataSource, (row: NotifyListRow) => {
             ListItem() {
-              NotifyPageCard({
-                messageId: notifyIdentity(row.message!),
-                entrance: this.searchPageEntrance,
-                content: (): void => { this.searchRowContent(row.message!); }
+              NotifySandRow({
+                rowKey: `search:${notifyIdentity(row.message!)}`,
+                spaceAfter: row.spaceAfter,
+                controller: this.sandController,
+                content: (): void => { this.pagedSearchRow(row.message!); }
               });
             }
-            .margin({ bottom: row.spaceAfter });
           }, (row: NotifyListRow) => row.key);
           ListItem() {
             ListStatusFooter({
@@ -1033,6 +1038,15 @@ export struct NotifyView {
   }
 
   @Builder
+  private pagedSearchRow(message: NotifyMessage) {
+    NotifyPageCard({
+      messageId: notifyIdentity(message),
+      entrance: this.searchPageEntrance,
+      content: (): void => { this.searchRowContent(message); }
+    });
+  }
+
+  @Builder
   private searchRowContent(message: NotifyMessage) {
     NotifyContextMenu({
       message: message,
@@ -1061,6 +1075,7 @@ export struct NotifyView {
 
   /** 输入继续防抖；点击入口时立即准备快照与首屏查询，不在挂载结果层时清空动画目标。 */
   private scheduleSearch(preserveEntryPreview: boolean = false): void {
+    this.sandController?.cancel();
     this.resetSearchBottomButton();
     // 平铺层可能已有滚动位置；输入首字或切换关键词都让结果从顶部开始。
     if (this.searchPreviewMounted && this.searchActive) {
@@ -1884,6 +1899,7 @@ export struct NotifyView {
       flatLoadingMore: this.flatLoadingMore,
       flatPageFailed: this.flatPageFailed,
       pageEntrance: this.flatPageEntrance,
+      sandController: this.sandController,
       statusBarHeight: this.statusBarHeight,
       navBarHeight: this.navBarHeight,
       bottomSpacerHeight: this.contentBottomClearance(),
@@ -3426,6 +3442,9 @@ export struct NotifyView {
   }
 
   private onHomeTabIndexChanged(): void {
+    if (this.homeTabIndex !== 0) {
+      this.sandController?.cancel();
+    }
     this.cancelContextSelection();
     this.updateHoldingHandSubscription();
     if (this.isEditing) {
@@ -3439,6 +3458,7 @@ export struct NotifyView {
 
   private onPageVisibleChanged(): void {
     if (!this.indexPageVisible) {
+      this.sandController?.cancel();
       this.cancelContextSelection();
       this.invalidateSelectedGroupCounts();
       this.selectionActionGeneration++;
@@ -3801,6 +3821,7 @@ export struct NotifyView {
    * 切回分组时也清空，让用户重新选择展开哪些组。
    */
   private toggleGroupEnabled(): void {
+    this.sandController.cancel();
     this.stopSearchScrollSampling();
     this.suppressBottomButtonUntilUserScroll = false;
     this.bottomButtonUserTouchStarted = false;
@@ -4154,12 +4175,14 @@ export struct NotifyView {
   }
 
   private async finishManualDeletion(result: ManualDeleteResult, uiCtx: UIContext,
-    request?: ManualDeleteRequest): Promise<void> {
+    request?: ManualDeleteRequest, updatedSingleSnapshot: boolean = false): Promise<void> {
     let ownsUi: boolean = request === undefined || this.isManualDeleteUiCurrent(request);
     if (result.deletedIds.length > 0 && (request === undefined ||
       this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0)) {
       // 新范围仍应读取最新缓存，但不能用旧范围的删除快照优化或清理新选择。
-      await this.refreshVisibleAfterSyncPage(this.loadSeq, ownsUi ? result.deletedIds : null);
+      if (!updatedSingleSnapshot) {
+        await this.refreshVisibleAfterSyncPage(this.loadSeq, ownsUi ? result.deletedIds : null);
+      }
       ownsUi = request === undefined || this.isManualDeleteUiCurrent(request);
       if (ownsUi) {
         this.expandedGroups = retainExpandableGroups(this.messages, this.expandedGroups, this.groupTotals);
@@ -4174,6 +4197,38 @@ export struct NotifyView {
     } else {
       showToast(uiCtx, $r('app.string.notify_deleted_count', result.deletedIds.length));
     }
+  }
+
+  /** 只在当前完整快照仍可信时扣减已确认删除的一行和所在组的计数。 */
+  private applySingleDeleteSnapshot(message: NotifyMessage, request: ManualDeleteRequest,
+    revision: number, grouped: boolean): boolean {
+    if (this.syncRevision !== revision || this.displayedSyncRevision !== revision ||
+      this.groupEnabled !== grouped || this.pageRefreshInFlight || this.pageRefreshPending || this.listReadFailed ||
+      this.historyScopeReadFailed || this.totalCachedCount <= 0 ||
+      JSON.stringify(request.scopeKeys) !== JSON.stringify(this.getVisibleHistoryKeys())) {
+      return false;
+    }
+    const identity: string = notifyIdentity(message);
+    const removed: NotifyMessage | undefined = this.messages.find((item: NotifyMessage) =>
+      notifyIdentity(item) === identity);
+    if (!removed || removed.isExpired()) return false;
+    const count: number = this.groupTotals.get(removed.group) ?? 0;
+    if (count <= 0) return false;
+    const retained: NotifyMessage[] = this.messages.filter((item: NotifyMessage) => notifyIdentity(item) !== identity);
+    // 分组还有未加载历史，但现有卡片没有可用预览时，走刷新补出最新一条。
+    if (grouped && count > 1 && !retained.some((item: NotifyMessage) => item.group === removed.group && !item.isExpired())) {
+      return false;
+    }
+    const totals: Map<string, number> = new Map<string, number>(this.groupTotals);
+    if (count === 1) {
+      totals.delete(removed.group);
+    } else {
+      totals.set(removed.group, count - 1);
+    }
+    this.groupTotals = totals;
+    this.totalCachedCount--;
+    this.messages = retained;
+    return true;
   }
 
   private confirmDeleteOne(m: NotifyMessage, closeDetailOnSuccess: boolean = false): void {
@@ -4191,10 +4246,50 @@ export struct NotifyView {
       if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
+      const revision: number = this.syncRevision;
+      const grouped: boolean = this.groupEnabled;
+      const searchSeq: number = this.searchSeq;
+      const searchSurface: boolean = this.isSearchPreviewVisible();
+      const rowKey: string = `${searchSurface ? 'search' : 'list'}:${identity}`;
+      const target: NotifySandTarget | undefined = this.sandController?.isPlaying() ? undefined :
+        this.sandController?.find(rowKey);
+      // 先给可见行确认反馈，同步让出和本地事务不阻塞沙粒起势。
+      const stopWaitingCue: (() => void) | undefined = target?.beginPending();
+      const deleteStarted: number = Date.now();
+      const pendingSnapshot: Promise<NotifySandSnapshot | null> | undefined = target?.capture();
       const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
-      await this.finishManualDeletion(outcome, uiCtx, request);
+      const deleted: boolean = outcome.deletedIds.indexOf(identity) >= 0;
+      const snapshot: NotifySandSnapshot | null = pendingSnapshot ? await pendingSnapshot : null;
+      stopWaitingCue?.();
+      hilog.info(DOMAIN, TAG, 'single_delete_ready_ms=%{public}d deleted=%{public}s',
+        Date.now() - deleteStarted, String(deleted));
+      if (snapshot) {
+        if (target && deleted && this.isManualDeleteUiCurrent(request) &&
+          searchSurface === this.isSearchPreviewVisible() && (!searchSurface || searchSeq === this.searchSeq)) {
+          await this.sandController.play(rowKey, target, snapshot);
+        } else {
+          snapshot.release();
+        }
+      }
+      const refreshStarted: number = Date.now();
+      let updatedSingleSnapshot: boolean = false;
+      if (deleted && this.isManualDeleteUiCurrent(request)) {
+        updatedSingleSnapshot = this.applySingleDeleteSnapshot(m, request, revision, grouped);
+        if (!updatedSingleSnapshot) {
+          // 快照已变时仍先移除已删除的行，再用真实数据校准范围和计数。
+          this.messages = this.messages.filter((message: NotifyMessage) => notifyIdentity(message) !== identity);
+        }
+        if (searchSurface && searchSeq === this.searchSeq) {
+          this.searchResults = this.searchResults.filter((message: NotifyMessage) => notifyIdentity(message) !== identity);
+        }
+      }
+      await this.finishManualDeletion(outcome, uiCtx, request, updatedSingleSnapshot);
+      if (deleted) {
+        hilog.info(DOMAIN, TAG, 'single_delete_local_update=%{public}s list_update_ms=%{public}d',
+          String(updatedSingleSnapshot), Date.now() - refreshStarted);
+      }
       // 同一消息被重新打开也属于新的详情，不能被旧删除请求关闭。
-      if (outcome.deletedIds.indexOf(identity) >= 0 && closeDetailOnSuccess &&
+      if (deleted && closeDetailOnSuccess &&
         request.detailVisible && this.showDetail && request.detailGeneration === this.detailPresentationGeneration &&
         request.contextGeneration === this.contextActionGeneration && this.holdingHandViewMounted &&
         request.viewAll === this.viewAll && (request.viewAll ||
@@ -4484,6 +4579,10 @@ export struct NotifyView {
         // 加载更多在查询期间提交了新页时，跳过这份旧快照并按最新深度重查，避免列表闪回。
         if (this.pageRefreshPending) {
           continue;
+        }
+        // 动效收尾会重新读取最新快照；同步回调不能提前卸载正在收起的行。
+        if (this.sandController?.isPlaying()) {
+          return;
         }
         if (seq === this.loadSeq && grouped === this.groupEnabled) {
           if (this.listReadFailed) this.errorMsg = '';

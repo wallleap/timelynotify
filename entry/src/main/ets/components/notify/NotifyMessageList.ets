@@ -9,6 +9,7 @@ import { NotifyGroupMessageRow } from './NotifyGroupMessageRow';
 import { NotifySwipeDelete } from './NotifySwipeDelete';
 import { ListStatusFooter } from '../ListStatusFooter';
 import { isWithinNotifyPrefetchRange, NotifyPageCard, NotifyPageEntrance } from './NotifyPagination';
+import { NotifySandController, NotifySandRow } from './NotifySandRow';
 import {
   buildNotifyListRows,
   NOTIFY_LIST_ROW_GROUP_CARD,
@@ -63,6 +64,7 @@ export struct NotifyMessageList {
   @Prop @Watch('onScrollToBottomRequested') scrollToBottomSignal: number = 0;
   listScroller: Scroller = new Scroller();
   pageEntrance: NotifyPageEntrance = new NotifyPageEntrance();
+  sandController: NotifySandController = new NotifySandController();
   // 主 List 唯一的数据源；分组内消息删除时可直接发送 onDataDelete。
   private dataSource: NotifyListDataSource = new NotifyListDataSource();
   // 当前可视区最后一个 ListItem 的绝对索引（由 onScrollIndex 维护），用于估算距末尾的剩余行数。
@@ -151,13 +153,13 @@ export struct NotifyMessageList {
       LazyForEach(this.dataSource, (row: NotifyListRow) => {
         if (row.type === NOTIFY_LIST_ROW_MESSAGE && row.message !== null) {
           ListItem() {
-            NotifyPageCard({
-              messageId: notifyIdentity(row.message!),
-              entrance: this.pageEntrance,
-              content: (): void => { this.flatRowContent(row); }
+            NotifySandRow({
+              rowKey: `list:${notifyIdentity(row.message!)}`,
+              spaceAfter: row.spaceAfter,
+              controller: this.sandController,
+              content: (): void => { this.pagedFlatRow(row); }
             });
           }
-          .margin({ bottom: row.spaceAfter })
           .swipeAction({
             end: {
               builder: () => {
@@ -190,17 +192,15 @@ export struct NotifyMessageList {
           }.margin({ bottom: row.spaceAfter })
         } else if (row.type === NOTIFY_LIST_ROW_GROUP_MESSAGE && row.message !== null && row.section !== null) {
           ListItem() {
-            NotifyContextMenu({
-              message: row.message!,
-              scope: this.contextMenuScope,
-              disabled: this.isEditing || this.contextMenuDisabled,
-              onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.onContextAction(action, target),
-              content: (): void => { this.contextGroupRow(row); }
+            NotifySandRow({
+              rowKey: `list:${notifyIdentity(row.message!)}`,
+              spaceAfter: row.spaceAfter,
+              controller: this.sandController,
+              content: (): void => { this.expandedMessageContent(row); }
             });
             // 外层 ListItem 不绘制卡片背景，避免复用后旧的方角背景遮住新末条的圆角；
             // NotifyGroupMessageRow 自身依据 isLast 负责背景、裁剪和圆角。
           }
-          .margin({ bottom: row.spaceAfter })
           .swipeAction({
             end: {
               builder: () => {
@@ -305,6 +305,26 @@ export struct NotifyMessageList {
     if (!this.groupEnabled && this.flatHasMore && !this.flatLoadingMore && !this.flatPageFailed) {
       this.onLoadMoreFlat();
     }
+  }
+
+  @Builder
+  private pagedFlatRow(row: NotifyListRow) {
+    NotifyPageCard({
+      messageId: notifyIdentity(row.message!),
+      entrance: this.pageEntrance,
+      content: (): void => { this.flatRowContent(row); }
+    });
+  }
+
+  @Builder
+  private expandedMessageContent(row: NotifyListRow) {
+    NotifyContextMenu({
+      message: row.message!,
+      scope: this.contextMenuScope,
+      disabled: this.isEditing || this.contextMenuDisabled,
+      onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.onContextAction(action, target),
+      content: (): void => { this.contextGroupRow(row); }
+    });
   }
 
   @Builder
