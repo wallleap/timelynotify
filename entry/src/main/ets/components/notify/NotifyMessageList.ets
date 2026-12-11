@@ -8,6 +8,7 @@ import { NotifyGroupExpandedHeader } from './NotifyGroupExpandedHeader';
 import { NotifyGroupMessageRow } from './NotifyGroupMessageRow';
 import { NotifySwipeDelete } from './NotifySwipeDelete';
 import { ListStatusFooter } from '../ListStatusFooter';
+import { isWithinNotifyPrefetchRange, NotifyPageCard, NotifyPageEntrance } from './NotifyPagination';
 import {
   buildNotifyListRows,
   NOTIFY_LIST_ROW_GROUP_CARD,
@@ -52,6 +53,7 @@ export struct NotifyMessageList {
   // 平铺态的本地历史分页状态；分组态继续使用组内「加载更多」。
   @Prop flatHasMore: boolean = false;
   @Prop flatLoadingMore: boolean = false;
+  @Prop flatPageFailed: boolean = false;
   @Prop statusBarHeight: number = 0;
   @Prop navBarHeight: number = 0;
   // 页面按底部导航形态计算出的列表末尾占位，避免侧边导航继续预留 Tab 高度。
@@ -60,6 +62,7 @@ export struct NotifyMessageList {
   // 「跳到底部」触发信号：页面每次自增，Watch 到变化后执行两段式定位滚动。
   @Prop @Watch('onScrollToBottomRequested') scrollToBottomSignal: number = 0;
   listScroller: Scroller = new Scroller();
+  pageEntrance: NotifyPageEntrance = new NotifyPageEntrance();
   // 主 List 唯一的数据源；分组内消息删除时可直接发送 onDataDelete。
   private dataSource: NotifyListDataSource = new NotifyListDataSource();
   // 当前可视区最后一个 ListItem 的绝对索引（由 onScrollIndex 维护），用于估算距末尾的剩余行数。
@@ -148,12 +151,10 @@ export struct NotifyMessageList {
       LazyForEach(this.dataSource, (row: NotifyListRow) => {
         if (row.type === NOTIFY_LIST_ROW_MESSAGE && row.message !== null) {
           ListItem() {
-            NotifyContextMenu({
-              message: row.message!,
-              scope: this.contextMenuScope,
-              disabled: this.isEditing || this.contextMenuDisabled,
-              onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.onContextAction(action, target),
-              content: (): void => { this.contextMessageCard(row); }
+            NotifyPageCard({
+              messageId: notifyIdentity(row.message!),
+              entrance: this.pageEntrance,
+              content: (): void => { this.flatRowContent(row); }
             });
           }
           .margin({ bottom: row.spaceAfter })
@@ -230,10 +231,12 @@ export struct NotifyMessageList {
       ListItem() {
         ListStatusFooter({
           loading: !this.groupEnabled && this.flatLoadingMore,
-          hasMore: !this.groupEnabled && this.flatHasMore
+          hasMore: !this.groupEnabled && this.flatHasMore,
+          failed: !this.groupEnabled && this.flatPageFailed,
+          paging: !this.groupEnabled
         });
       }.onClick(() => {
-        if (!this.groupEnabled && this.flatHasMore && !this.flatLoadingMore) {
+        if (!this.groupEnabled && (this.flatHasMore || this.flatPageFailed) && !this.flatLoadingMore) {
           this.onLoadMoreFlat();
         }
       });
@@ -246,6 +249,7 @@ export struct NotifyMessageList {
     }
     .width('100%')
     .height('100%')
+    .cachedCount(3)
     .padding({ left: LIST_EDGE_SPACING, right: LIST_EDGE_SPACING })
     .align(Alignment.Top)
     .clip(false)
@@ -265,9 +269,7 @@ export struct NotifyMessageList {
     })
     .onReachEnd(() => {
       this.onListReachEnd();
-      if (!this.groupEnabled && this.flatHasMore && !this.flatLoadingMore) {
-        this.onLoadMoreFlat();
-      }
+      this.prefetchFlatPage();
     })
     .onTouch((event: TouchEvent) => {
       // onScrollStart 也会在 Scroller 发起的带动画滚动开始时触发，不能识别用户输入；
@@ -282,6 +284,9 @@ export struct NotifyMessageList {
       // 记录可视区末尾 ListItem 绝对索引，供「跳到底部」判断剩余行数与驱动瞬跳后的第二段。
       this.visibleEndIndex = lastVisibleIndex;
       this.advanceAutoScrollAfterJump(lastVisibleIndex);
+      if (isWithinNotifyPrefetchRange(this.dataSource.totalCount(), firstVisibleIndex, lastVisibleIndex)) {
+        this.prefetchFlatPage();
+      }
       // 若系统回顶不派发 onScrollStart/onDidScroll，索引变化仍可启动位置采样。
       this.onListScrollStart();
     })
@@ -292,6 +297,24 @@ export struct NotifyMessageList {
       if (this.autoScrollState === AUTO_SCROLL_SMOOTHING) {
         this.finishAutoScroll();
       }
+    });
+  }
+
+  /** 触底保留兜底，失败后只从底栏发起重试。 */
+  private prefetchFlatPage(): void {
+    if (!this.groupEnabled && this.flatHasMore && !this.flatLoadingMore && !this.flatPageFailed) {
+      this.onLoadMoreFlat();
+    }
+  }
+
+  @Builder
+  private flatRowContent(row: NotifyListRow) {
+    NotifyContextMenu({
+      message: row.message!,
+      scope: this.contextMenuScope,
+      disabled: this.isEditing || this.contextMenuDisabled,
+      onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.onContextAction(action, target),
+      content: (): void => { this.contextMessageCard(row); }
     });
   }
 
@@ -474,6 +497,9 @@ export struct NotifyMessageList {
   private reloadDataSource(): void {
     // 数据结构变化（删除、展开/收起、刷新）会使「跳到底部」的目标索引失效，先中断在途自动滚动。
     this.interruptAutoScroll();
+    if (!this.groupEnabled && this.dataSource.tryAppendFlatPage(this.messages, this.pageEntrance)) {
+      return;
+    }
     this.dataSource.sync(buildNotifyListRows(
       buildNotifySections(this.messages, this.groupTotals, this.groupEnabled), this.expandedGroups));
   }

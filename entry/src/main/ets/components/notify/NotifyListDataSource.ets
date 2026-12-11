@@ -1,6 +1,7 @@
 import { NotifyMessage } from '../../model/NotifyMessage';
 import { notifyIdentity } from '../../utils/NotifyIdentity';
 import { NotifySection } from './NotifyViewTypes';
+import { NotifyPageEntrance } from './NotifyPagination';
 
 /** 主通知列表的渲染行类型：所有行都直接作为 List 的子项。 */
 export const NOTIFY_LIST_ROW_MESSAGE: number = 0;
@@ -23,6 +24,15 @@ export class NotifyListRow {
   spaceAfter: number = 0;
 }
 
+/** 平铺消息行同时供通知主页和搜索结果使用。 */
+function flatMessageRow(message: NotifyMessage): NotifyListRow {
+  const row: NotifyListRow = new NotifyListRow();
+  row.key = `message:${notifyIdentity(message)}`;
+  row.message = message;
+  row.spaceAfter = NOTIFY_LIST_ROW_GAP;
+  return row;
+}
+
 /** 将当前分组快照扁平为主 List 的直接子项，供 LazyForEach 渲染。 */
 export function buildNotifyListRows(sections: NotifySection[], expandedGroups: string[]): NotifyListRow[] {
   const rows: NotifyListRow[] = [];
@@ -30,12 +40,8 @@ export function buildNotifyListRows(sections: NotifySection[], expandedGroups: s
     const section: NotifySection = sections[i];
     const expanded: boolean = expandedGroups.indexOf(section.groupKey) >= 0;
     if (!section.grouped && !expanded) {
-      const row: NotifyListRow = new NotifyListRow();
-      row.key = `message:${notifyIdentity(section.messages[0])}`;
-      row.type = NOTIFY_LIST_ROW_MESSAGE;
-      row.message = section.messages[0];
+      const row: NotifyListRow = flatMessageRow(section.messages[0]);
       row.section = section;
-      row.spaceAfter = NOTIFY_LIST_ROW_GAP;
       rows.push(row);
       continue;
     }
@@ -98,6 +104,37 @@ export class NotifyListDataSource implements IDataSource {
     const index: number = this.listeners.indexOf(listener);
     if (index >= 0) {
       this.listeners.splice(index, 1);
+    }
+  }
+
+  /** 末尾分页只通知新增行，避免对已浏览的所有行重新发出 change。 */
+  tryAppendFlatPage(messages: NotifyMessage[], entrance: NotifyPageEntrance): boolean {
+    const start: number = this.rows.length;
+    if (start === 0 || messages.length <= start) {
+      return false;
+    }
+    for (let index: number = start; index < messages.length; index++) {
+      if (!entrance.has(notifyIdentity(messages[index]))) {
+        return false;
+      }
+    }
+    for (let index: number = 0; index < start; index++) {
+      const row: NotifyListRow = this.rows[index];
+      if (row.type !== NOTIFY_LIST_ROW_MESSAGE || row.key !== `message:${notifyIdentity(messages[index])}`) {
+        return false;
+      }
+    }
+    for (let index: number = start; index < messages.length; index++) {
+      this.rows.push(flatMessageRow(messages[index]));
+      this.listeners.forEach((listener: DataChangeListener) => listener.onDataAdd(index));
+    }
+    return true;
+  }
+
+  /** 搜索切词或首屏更新时同步快照，翻页时保留现有行。 */
+  syncFlatMessages(messages: NotifyMessage[], entrance: NotifyPageEntrance): void {
+    if (!this.tryAppendFlatPage(messages, entrance)) {
+      this.sync(messages.map(flatMessageRow));
     }
   }
 

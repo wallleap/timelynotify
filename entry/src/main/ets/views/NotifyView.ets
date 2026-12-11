@@ -76,7 +76,8 @@ import { NotifyContentState } from '../components/notify/NotifyContentState';
 import { NotifyRefreshHeader } from '../components/notify/NotifyRefreshHeader';
 import { NotifyGroupStateUtils } from '../components/notify/NotifyGroupStateUtils';
 import { NotifyMessageList } from '../components/notify/NotifyMessageList';
-import { NOTIFY_LIST_ROW_GAP } from '../components/notify/NotifyListDataSource';
+import { NotifyListDataSource, NotifyListRow } from '../components/notify/NotifyListDataSource';
+import { isWithinNotifyPrefetchRange, NotifyPageCard, NotifyPageEntrance } from '../components/notify/NotifyPagination';
 import { NotifyMessageCard } from '../components/notify/NotifyMessageCard';
 import { ListStatusFooter } from '../components/ListStatusFooter';
 import { NotifyExportService } from '../services/NotifyExportService';
@@ -252,8 +253,9 @@ export struct NotifyView {
   @State totalCachedCount: number = 0;
   // 组内加载更多进行中的 group_key 集合，用于按钮显示 loading 态
   @State groupLoadingMore: Set<string> = new Set<string>();
-  // 平铺态分页状态由页面持有，列表组件只负责触底和底部提示。
+  // 平铺态分页状态由页面持有，列表组件负责检测预加载距离和展示底栏。
   @State flatLoadingMore: boolean = false;
+  @State flatPageFailed: boolean = false;
   // 是否启用分组显示（右下角浮动按钮切换，持久化到 Preferences）
   @State groupEnabled: boolean = true;
   @State searchActive: boolean = false;
@@ -261,7 +263,7 @@ export struct NotifyView {
   @State searchTransitioning: boolean = false;
   @State searchPreviewExiting: boolean = false;
   @State searchQuery: string = '';
-  @State searchResults: NotifyMessage[] = [];
+  @State @Watch('syncSearchDataSource') searchResults: NotifyMessage[] = [];
   @State searchLoading: boolean = false;
   @State searchHasMore: boolean = false;
   @State searchError: boolean = false;
@@ -333,6 +335,7 @@ export struct NotifyView {
   private listReadFailed: boolean = false;
   // 刷新时保持已浏览的平铺历史深度，避免同步新消息后把旧页截掉。
   private flatLoadedLimit: number = FLAT_PAGE_SIZE;
+  private flatPageEntrance: NotifyPageEntrance = new NotifyPageEntrance();
   private loadQueued: boolean = false;
   private loadInFlight: boolean = false;
   private forceRefreshQueued: boolean = false;
@@ -345,6 +348,8 @@ export struct NotifyView {
   private scroller: Scroller = new Scroller();
   // 搜索内容独立滚动；空状态也保持 List 挂载，供 HDS 标题栏正确采样。
   private searchScroller: Scroller = new Scroller();
+  private searchDataSource: NotifyListDataSource = new NotifyListDataSource();
+  private searchPageEntrance: NotifyPageEntrance = new NotifyPageEntrance();
   private searchPreviewMounted: boolean = false;
   // 搜索列表的末项可视索引及两段式跳底状态；目标为 -1 时没有在途自动滚动。
   private searchVisibleEndIndex: number = 0;
@@ -497,6 +502,8 @@ export struct NotifyView {
       // 视图模式变化、单服务器切换或 device_key 变更时，清空内存中的旧数据后重建。
       if (viewModeChanged || !this.viewAll || deviceKeysChanged) {
         this.flatLoadedLimit = FLAT_PAGE_SIZE;
+        this.flatPageFailed = false;
+        this.flatPageEntrance.clear();
         this.messages = [];
         this.expandedGroups = [];
         this.groupCardHeights = new Map<string, number>();
@@ -943,23 +950,22 @@ export struct NotifyView {
             }.width('100%').padding({ top: 40 });
           }.onClick(() => { if (this.searchError) this.scheduleSearch(); });
         } else {
-          ForEach(this.searchResults, (message: NotifyMessage) => {
+          LazyForEach(this.searchDataSource, (row: NotifyListRow) => {
             ListItem() {
-              NotifyContextMenu({
-                message: message,
-                scope: this.getVisibleHistoryKeys().join('|'),
-                disabled: this.isEditing || this.searchTransitioning || this.searchPreviewExiting,
-                onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.handleContextAction(action, target),
-                content: (): void => { this.searchMessageCard(message); }
+              NotifyPageCard({
+                messageId: notifyIdentity(row.message!),
+                entrance: this.searchPageEntrance,
+                content: (): void => { this.searchRowContent(row.message!); }
               });
             }
-            .margin({ bottom: NOTIFY_LIST_ROW_GAP });
-          }, (message: NotifyMessage) => notifyIdentity(message));
+            .margin({ bottom: row.spaceAfter });
+          }, (row: NotifyListRow) => row.key);
           ListItem() {
             ListStatusFooter({
               loading: this.searchLoading,
               hasMore: this.searchHasMore,
-              failed: this.searchError
+              failed: this.searchError,
+              paging: true
             });
           }.onClick(() => this.loadMoreSearch());
         }
@@ -969,6 +975,7 @@ export struct NotifyView {
       }
       .width('100%')
       .layoutWeight(1)
+      .cachedCount(3)
       .padding({ left: 16, right: 16 })
       .clip(false)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
@@ -988,11 +995,14 @@ export struct NotifyView {
           this.searchBottomUserTouchStarted = true;
         }
       })
-      .onScrollIndex((_first: number, last: number) => {
+      .onScrollIndex((first: number, last: number) => {
         this.searchVisibleEndIndex = last;
         if (this.searchAutoScrollTarget >= 0 && !this.searchAutoScrollSmoothing &&
           last >= this.searchAutoScrollTarget - SEARCH_BOTTOM_SMOOTH_RANGE) {
           this.startSearchBottomSmoothing();
+        }
+        if (isWithinNotifyPrefetchRange(this.searchResults.length, first, last)) {
+          this.prefetchSearchPage();
         }
       })
       .onScrollStop(() => {
@@ -1006,7 +1016,7 @@ export struct NotifyView {
       })
       .onReachEnd(() => {
         this.showSearchScrollToBottom = false;
-        this.loadMoreSearch();
+        this.prefetchSearchPage();
       });
     }
     .width('100%')
@@ -1015,6 +1025,22 @@ export struct NotifyView {
     .backgroundColor($r('app.color.color_bg_page'))
     // 分组时平铺层一直可见；非分组时仍只在有关键词时覆盖原列表。
     .visibility(this.groupEnabled || this.searchQuery.trim().length > 0 ? Visibility.Visible : Visibility.Hidden);
+  }
+
+  /** 使用稳定键向搜索的懒加载列表提交变更。 */
+  private syncSearchDataSource(): void {
+    this.searchDataSource.syncFlatMessages(this.searchResults, this.searchPageEntrance);
+  }
+
+  @Builder
+  private searchRowContent(message: NotifyMessage) {
+    NotifyContextMenu({
+      message: message,
+      scope: this.getVisibleHistoryKeys().join('|'),
+      disabled: this.isEditing || this.searchTransitioning || this.searchPreviewExiting,
+      onAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.handleContextAction(action, target),
+      content: (): void => { this.searchMessageCard(message); }
+    });
   }
 
   /** 搜索卡片继续复用共享内容过渡，只在外层增加长按预览。 */
@@ -1047,11 +1073,12 @@ export struct NotifyView {
     }
     this.pendingSearchEntryPage = null;
     this.searchEntryPreview = preserveEntryPreview && this.groupEnabled && this.searchQuery.trim().length === 0;
+    this.searchPageEntrance.clear();
     // 分组快照只供入场显示，完整首屏返回前不允许拿快照尾项翻页。
     this.searchResults = this.searchEntryPreview ? this.messages.slice(0, FLAT_PAGE_SIZE).sort(compareNotifyOrder) : [];
     this.searchHasMore = false;
     this.searchError = false;
-    // 平铺空词继续使用原列表；分组空词预览需要独立查询完整历史，支持触底分页。
+    // 平铺空词继续使用原列表；分组空词预览需要独立查询完整历史。
     if (this.searchQuery.trim().length === 0 && !this.groupEnabled) {
       this.searchLoading = false;
       return;
@@ -1101,12 +1128,12 @@ export struct NotifyView {
   private applySearchPage(page: NotifyMessage[] | null, before: NotifyMessage | null, pageSize: number): void {
     const wasEntryPreview: boolean = this.searchEntryPreview;
     this.searchEntryPreview = false;
-    this.searchLoading = false;
     if (page === null) {
       if (wasEntryPreview) {
         this.searchResults = [];
       }
       this.searchError = true;
+      this.searchLoading = false;
       return;
     }
     this.searchError = false;
@@ -1114,7 +1141,11 @@ export struct NotifyView {
     const visible: NotifyMessage[] = page.slice(0, pageSize);
     // 新页改变末项索引，终止旧目标；保持贴底屏蔽，下一次真实滚动再允许显示按钮。
     this.finishSearchAutoScroll();
+    if (before) {
+      this.searchPageEntrance.add(visible);
+    }
     this.searchResults = before ? this.searchResults.concat(visible) : visible;
+    this.searchLoading = false;
   }
 
   /** 动画收尾时提交已到达的首屏；取消、输入或切换服务器后旧结果不得回写。 */
@@ -1128,8 +1159,16 @@ export struct NotifyView {
     this.applySearchPage(pending.messages, null, FLAT_PAGE_SIZE);
   }
 
+  /** 失败后停下自动预取，点击底栏可显式重试。 */
+  private prefetchSearchPage(): void {
+    if (!this.searchError) {
+      this.loadMoreSearch();
+    }
+  }
+
   private loadMoreSearch(): void {
-    if (!this.isSearchPreviewVisible() || this.searchLoading || (!this.searchHasMore && !this.searchError) ||
+    if (!this.indexPageVisible || this.homeTabIndex !== 0 || !this.isSearchPreviewVisible() ||
+      this.searchTransitioning || this.searchLoading || (!this.searchHasMore && !this.searchError) ||
       this.searchResults.length === 0) {
       return;
     }
@@ -1843,6 +1882,8 @@ export struct NotifyView {
       groupEnabled: this.groupEnabled,
       flatHasMore: !this.groupEnabled && this.totalCachedCount > this.messages.length,
       flatLoadingMore: this.flatLoadingMore,
+      flatPageFailed: this.flatPageFailed,
+      pageEntrance: this.flatPageEntrance,
       statusBarHeight: this.statusBarHeight,
       navBarHeight: this.navBarHeight,
       bottomSpacerHeight: this.contentBottomClearance(),
@@ -3765,6 +3806,8 @@ export struct NotifyView {
     this.bottomButtonUserTouchStarted = false;
     this.groupEnabled = !this.groupEnabled;
     this.flatLoadedLimit = FLAT_PAGE_SIZE;
+    this.flatPageFailed = false;
+    this.flatPageEntrance.clear();
     // 两种模式的首屏取数方式不同，先移除旧模式快照，避免其尾项被当作平铺态游标。
     this.messages = [];
     this.expandedGroups = [];
@@ -4796,9 +4839,10 @@ export struct NotifyView {
     }
   }
 
-  /** 平铺态触底时按全局时间顺序读取下一批本地历史；不触发网络同步。 */
+  /** 平铺态接近底部时按全局时间顺序预读下一批本地历史。 */
   private async loadMoreFlat(): Promise<void> {
-    if (this.groupEnabled || this.flatLoadingMore || this.messages.length === 0 ||
+    if (!this.indexPageVisible || this.homeTabIndex !== 0 || this.isSearchPreviewVisible() ||
+      this.groupEnabled || this.flatLoadingMore || this.messages.length === 0 ||
       this.messages.length >= this.totalCachedCount) {
       return;
     }
@@ -4806,6 +4850,7 @@ export struct NotifyView {
     const keys: string[] = this.getVisibleHistoryKeys();
     const oldest: NotifyMessage = this.messages[this.messages.length - 1];
     this.flatLoadingMore = true;
+    this.flatPageFailed = false;
     try {
       const older: NotifyMessage[] | null =
         await MessageCacheStore.loadAllFlatOlder(keys, oldest, FLAT_PAGE_SIZE);
@@ -4813,26 +4858,32 @@ export struct NotifyView {
         return;
       }
       if (older === null) {
-        showToast(this.getUIContext(), $r('app.string.notify_load_failed_retry'));
+        this.flatPageFailed = true;
         return;
       }
-      if (older.length > 0) {
-        const existing: Set<string> = new Set<string>(this.messages.map((message: NotifyMessage) =>
-          notifyIdentity(message)));
-        const deduped: NotifyMessage[] = older.filter((message: NotifyMessage) =>
-          !existing.has(notifyIdentity(message)));
-        if (deduped.length > 0) {
-          this.messages = this.messages.concat(deduped);
-          this.flatLoadedLimit = Math.max(this.flatLoadedLimit, this.messages.length);
-          if (this.pageRefreshInFlight) {
-            this.pageRefreshPending = true;
-          }
+      const existing: Set<string> = new Set<string>(this.messages.map((message: NotifyMessage) =>
+        notifyIdentity(message)));
+      const deduped: NotifyMessage[] = older.filter((message: NotifyMessage) =>
+        !existing.has(notifyIdentity(message)));
+      if (deduped.length > 0) {
+        this.flatPageEntrance.add(deduped);
+        this.messages = this.messages.concat(deduped);
+        this.flatLoadedLimit = Math.max(this.flatLoadedLimit, this.messages.length);
+        if (this.pageRefreshInFlight) {
+          this.pageRefreshPending = true;
         }
       } else {
         // 总数与列表不一致时重新查询真实缓存数量，避免错误显示“加载更多”。
-        this.refreshVisibleAfterSyncPage(-1);
+        await this.refreshVisibleAfterSyncPage(-1);
+        if (seq === this.loadSeq && !this.groupEnabled && this.messages.length < this.totalCachedCount &&
+          keys.join('|') === this.getVisibleHistoryKeys().join('|')) {
+          this.flatPageFailed = true;
+        }
       }
     } catch (err) {
+      if (seq === this.loadSeq && !this.groupEnabled && keys.join('|') === this.getVisibleHistoryKeys().join('|')) {
+        this.flatPageFailed = true;
+      }
       hilog.warn(DOMAIN, TAG, 'loadMoreFlat 异常：%{public}s', err instanceof Error ? err.message : String(err));
     } finally {
       this.flatLoadingMore = false;
