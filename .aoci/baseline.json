@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-15T10:43:19Z",
+  "updated_at": "2026-12-15T10:56:37Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "01ea1d3393e1e0fafa938b7a5d7bc01820ce4d5af4650479effd7443f1ee48d3",
-      "size": 47510,
-      "normalized_sha256": "01ea1d3393e1e0fafa938b7a5d7bc01820ce4d5af4650479effd7443f1ee48d3"
+      "sha256": "d1a0d296356fc2863cfc34a1b2a65d06912d575d601668f93b47f6ae89dfc35a",
+      "size": 47561,
+      "normalized_sha256": "d1a0d296356fc2863cfc34a1b2a65d06912d575d601668f93b47f6ae89dfc35a"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "193986920a015edc86b9732f01e2d72f7192eef68ec6402771b81e9847412597",
-      "size": 79412,
-      "normalized_sha256": "193986920a015edc86b9732f01e2d72f7192eef68ec6402771b81e9847412597"
+      "sha256": "fa878ec3bddc9900d53a4a03aadaacaafae4a63863ba770d12048ccae2a51f1a",
+      "size": 79477,
+      "normalized_sha256": "fa878ec3bddc9900d53a4a03aadaacaafae4a63863ba770d12048ccae2a51f1a"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -381,9 +381,9 @@
     },
     "entry/src/main/ets/components/notify/NotifyMessageList.ets": {
       "role": "index",
-      "sha256": "40f79cf0a8e1d991e127ee22f90f3a033c63820fcb474c9b23aba18a099e11c5",
-      "size": 29575,
-      "normalized_sha256": "40f79cf0a8e1d991e127ee22f90f3a033c63820fcb474c9b23aba18a099e11c5"
+      "sha256": "9179c354654be42ee36c1edc0a3285bf933933a9e829ca1f71b6fb21834303fb",
+      "size": 25227,
+      "normalized_sha256": "9179c354654be42ee36c1edc0a3285bf933933a9e829ca1f71b6fb21834303fb"
     },
     "entry/src/main/ets/components/notify/NotifyPagination.ets": {
       "role": "index",
@@ -405,9 +405,9 @@
     },
     "entry/src/main/ets/components/notify/NotifySandRow.ets": {
       "role": "index",
-      "sha256": "a910969104299b35bff6ad81a649befbcc5251636eb1e2f5eb9009331f0cf195",
-      "size": 18701,
-      "normalized_sha256": "a910969104299b35bff6ad81a649befbcc5251636eb1e2f5eb9009331f0cf195"
+      "sha256": "c0732a307210874c9eda40686857ca7abe7b7801e184a7c22819ac8ac88062cf",
+      "size": 18258,
+      "normalized_sha256": "c0732a307210874c9eda40686857ca7abe7b7801e184a7c22819ac8ac88062cf"
     },
     "entry/src/main/ets/components/notify/NotifySelectionUtils.ets": {
       "role": "index",
@@ -417,15 +417,15 @@
     },
     "entry/src/main/ets/components/notify/NotifySwipeDelete.ets": {
       "role": "index",
-      "sha256": "d6adfb300ae7897c50ee9df5d4829a0856547516b802c4b5b8651558c2951578",
-      "size": 3999,
-      "normalized_sha256": "d6adfb300ae7897c50ee9df5d4829a0856547516b802c4b5b8651558c2951578"
+      "sha256": "a98702d87f249072478caccef8e922f53326d5ce860b7525cf96ad5bc70c38cd",
+      "size": 5785,
+      "normalized_sha256": "a98702d87f249072478caccef8e922f53326d5ce860b7525cf96ad5bc70c38cd"
     },
     "entry/src/main/ets/components/notify/NotifySwipeDeleteState.ets": {
       "role": "index",
-      "sha256": "43ba0f7534dcf12c98d26ec7b100f3c64fecdb40876553633fefab1a7b9dbef8",
-      "size": 1995,
-      "normalized_sha256": "43ba0f7534dcf12c98d26ec7b100f3c64fecdb40876553633fefab1a7b9dbef8"
+      "sha256": "3ff3d3f50544112a83b610b8854a1a71af7aa45eab421a13c4bae8c85cd5847f",
+      "size": 2668,
+      "normalized_sha256": "3ff3d3f50544112a83b610b8854a1a71af7aa45eab421a13c4bae8c85cd5847f"
     },
     "entry/src/main/ets/components/notify/NotifyTitleBar.ets": {
       "role": "index",
@@ -1706,9 +1706,9 @@
     },
     "scripts/notify-swipe-undo.test.cjs": {
       "role": "index",
-      "sha256": "f21114c9c2c13c2e41e1a46aa1029f149d21a0022d909a10ecb18dfa84d648bd",
-      "size": 19897,
-      "normalized_sha256": "f21114c9c2c13c2e41e1a46aa1029f149d21a0022d909a10ecb18dfa84d648bd"
+      "sha256": "e06b106f6589dc7863469bc6a4962471f682b937259bec95d79e0fd10c63c725",
+      "size": 20786,
+      "normalized_sha256": "e06b106f6589dc7863469bc6a4962471f682b937259bec95d79e0fd10c63c725"
     },
     "scripts/package-local-docs.cjs": {
       "role": "index",

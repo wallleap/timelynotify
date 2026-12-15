@@ -13,6 +13,21 @@ export const SWIPE_TRASH_LID_MAX_ANGLE: number = 52;
 /** 左滑直删后的撤销窗口（毫秒）。 */
 export const SWIPE_UNDO_DURATION_MS: number = 5000;
 
+/** 保留卡片可见部分，画面上的位移即为松手后的消散起点。 */
+export function notifySwipeOffset(startOffset: number, dragOffset: number, rowWidth: number): number {
+  const offset: number = startOffset + dragOffset;
+  if (!Number.isFinite(offset) || !Number.isFinite(rowWidth)) {
+    return 0;
+  }
+  const limit: number = Math.max(0, rowWidth - SWIPE_DELETE_ACTION_WIDTH);
+  return Math.min(0, Math.max(-limit, offset));
+}
+
+/** 未达直删阈值时，短滑只打开或收起确认按钮。 */
+export function notifySwipeRestingOffset(offset: number): number {
+  return offset <= -SWIPE_DELETE_ACTION_WIDTH / 2 ? -SWIPE_DELETE_ACTION_WIDTH : 0;
+}
+
 /** 将滑动位移换算为 0–1 的垃圾桶开盖进度。 */
 export function swipeDeleteProgress(offset: number): number {
   const travel: number = Math.abs(offset);

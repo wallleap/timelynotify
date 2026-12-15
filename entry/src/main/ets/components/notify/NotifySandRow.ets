@@ -17,7 +17,6 @@ import {
 const SAND_DURATION_MS: number = NOTIFY_SAND_SWEEP_MS + NOTIFY_SAND_FLIGHT_MS;
 const SAND_MARGIN: number = 116;
 const SNAPSHOT_WAIT_MS: number = 220;
-const SWIPE_SNAPSHOT_DELAY_MS: number = 280;
 const PRIMED_SNAPSHOT_TTL_MS: number = 5000;
 const SAND_TAG: string = 'NotifySand';
 let sandNodeSequence: number = 0;
@@ -195,13 +194,7 @@ export struct NotifySandRow {
     return snapshot;
   }
 
-  /** 原生滑动操作区收起后再截帧，避免组件快照在滑动事务中一直等待。 */
-  private async captureSnapshotAfterSwipe(): Promise<NotifySandSnapshot | null> {
-    await new Promise<void>((resolve: () => void) => setTimeout(resolve, SWIPE_SNAPSHOT_DELAY_MS));
-    return this.captureSnapshot();
-  }
-
-  /** 手指按下时立即开始截帧，避开原生滑动事务启动后快照无法完成的问题。 */
+  /** 手指按下时预抓卡片，使左滑松手时可以立即起沙。 */
   private primeSwipeSnapshot(): void {
     if (!this.visible || this.privacyBlur || this.showingSand || this.hideCard) {
       return;
@@ -226,7 +219,7 @@ export struct NotifySandRow {
     }
   }
 
-  /** 消费按下时同步预抓的快照；没有预抓结果时回退到删除后的普通截帧。 */
+  /** 没有预抓结果时直接尝试普通截帧，侧滑位置由外层固定。 */
   private async takePrimedSnapshot(): Promise<NotifySandSnapshot | null> {
     const ready: NotifySandSnapshot | null = this.primedSnapshot;
     if (ready) {
@@ -234,7 +227,7 @@ export struct NotifySandRow {
       this.primedSnapshot = null;
       return ready;
     }
-    return this.captureSnapshotAfterSwipe();
+    return this.captureSnapshot();
   }
 
   /** 未触发删除时主动释放预抓快照，避免触碰普通卡片后长期占用图像内存。 */
@@ -464,7 +457,7 @@ export struct NotifySandRow {
     })
     .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
       this.visible = visible && ratio > 0;
-      // 原生滑动会暂时上报不可见；预抓快照或播放期间仍须保留目标供直删消费。
+      // 位移或收起过程可能使行离开视口，暂保留已有快照或在播目标。
       const retainForSwipe: boolean = this.primedSnapshot !== null || this.showingSand;
       this.controller.update(this.rowKey, this.target, this.visible || retainForSwipe);
       if (!this.visible) this.pendingCue = false;

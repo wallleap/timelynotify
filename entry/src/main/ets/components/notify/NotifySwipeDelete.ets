@@ -1,86 +1,18 @@
 import {
   SWIPE_DELETE_ACTION_WIDTH,
+  SWIPE_DELETE_TOTAL_TRAVEL,
+  notifySwipeOffset,
+  notifySwipeRestingOffset,
+  swipeDeleteProgress,
   swipeTrashLidAngle
 } from './NotifySwipeDeleteState';
 
-let swipeNodeSequence: number = 0;
-
-/** 单行控制器把开盖进度和直删状态交给垃圾桶组件。 */
-export class NotifySwipeDeleteController {
-  readonly nodeId: string = `notify-swipe-row-${++swipeNodeSequence}`;
-  private progress: number = 0;
-  private deleting: boolean = false;
-  private listener: ((progress: number, deleting: boolean) => void) | null = null;
-
-  /** 操作区重新挂载时也沿用当前行状态。 */
-  bind(listener: (progress: number, deleting: boolean) => void): void {
-    this.listener = listener;
-    listener(this.progress, this.deleting);
-  }
-
-  /** 组件销毁时解除订阅，避免列表重建后旧组件继续接收进度。 */
-  unbind(listener: (progress: number, deleting: boolean) => void): void {
-    if (this.listener === listener) {
-      this.listener = null;
-    }
-  }
-
-  /** 更新开盖进度；仅在数值变化时通知，减少无效重绘。 */
-  setProgress(progress: number): void {
-    const clamped: number = Math.max(0, Math.min(1, progress));
-    if (clamped === this.progress) {
-      return;
-    }
-    this.progress = clamped;
-    this.listener?.(this.progress, this.deleting);
-  }
-
-  /** 两个原生长滑回调共用同一行门禁。 */
-  beginDelete(): boolean {
-    if (this.deleting) {
-      return false;
-    }
-    this.deleting = true;
-    this.listener?.(this.progress, this.deleting);
-    return true;
-  }
-
-  /** 未删除的行复位后恢复短滑按钮。 */
-  cancelDelete(): void {
-    this.deleting = false;
-    this.progress = 0;
-    this.listener?.(this.progress, this.deleting);
-  }
-
-  /** 复位到合盖状态，供行复用或删除完成后的下一次滑动使用。 */
-  reset(): void {
-    this.setProgress(0);
-  }
-}
-
 /** 通知列表左滑操作区的删除按钮：桶身固定，盖子随滑动逐渐打开。 */
 @Component
-export struct NotifySwipeDelete {
-  controller: NotifySwipeDeleteController = new NotifySwipeDeleteController();
+struct NotifySwipeDelete {
+  @Prop progress: number = 0;
   onTap: () => void = () => {
   };
-  @State private progress: number = 0;
-  @State private deleting: boolean = false;
-
-  private swipeListener: (progress: number, deleting: boolean) => void = (progress: number,
-    deleting: boolean): void => {
-    this.progress = progress;
-    this.deleting = deleting;
-  };
-
-  aboutToAppear(): void {
-    this.controller.bind(this.swipeListener);
-  }
-
-  aboutToDisappear(): void {
-    this.controller.unbind(this.swipeListener);
-    this.controller.reset();
-  }
 
   build() {
     Row() {
@@ -108,21 +40,150 @@ export struct NotifySwipeDelete {
       .borderRadius(22)
       .backgroundColor($r('app.color.color_error'))
       .scale({ x: 0.94 + this.progress * 0.06, y: 0.94 + this.progress * 0.06 })
-      // 保留原生操作区的宽度，避免沙化期间重新布局侧滑位置。
-      .opacity(this.deleting ? 0 : 1)
-      .hitTestBehavior(this.deleting ? HitTestMode.None : HitTestMode.Default)
-      .accessibilityLevel(this.deleting ? 'no-hide-descendants' : 'auto')
       .accessibilityText($r('app.string.common_delete'))
-      .onClick(() => {
-        if (!this.deleting) {
-          this.onTap();
-        }
-      });
+      .onClick(() => this.onTap());
     }
     .width(SWIPE_DELETE_ACTION_WIDTH)
-    .height('100%')
     .padding({ left: 12 })
     .justifyContent(FlexAlign.Start)
     .alignItems(VerticalAlign.Center);
+  }
+}
+
+/** 横向手势只移动这一行，卡片和粒子共享同一份松手位移。 */
+@Component
+export struct NotifySwipeRow {
+  @Prop @Watch('closeInactiveSwipe') activeRowKey: string = '';
+  @Prop @Watch('closeInactiveSwipe') disabled: boolean = false;
+  @State private swipeOffsetX: number = 0;
+  @State private deleting: boolean = false;
+  rowKey: string = '';
+  onActivate: (rowKey: string) => void = (_rowKey: string) => {};
+  onConfirmDelete: () => void = () => {};
+  onSwipeDelete: () => Promise<boolean> = () => Promise.resolve(false);
+  @BuilderParam content: () => void = this.emptyContent;
+  private rowWidth: number = 0;
+  private startOffset: number = 0;
+  private dragging: boolean = false;
+  private mounted: boolean = false;
+
+  @Builder
+  private emptyContent() {
+  }
+
+  aboutToAppear(): void {
+    this.mounted = true;
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.dragging = false;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.End }) {
+      Stack() {
+        this.content();
+      }
+      .width('100%')
+      .translate({ x: this.swipeOffsetX })
+      .clip(false);
+
+      if (this.swipeOffsetX < 0 && !this.deleting && !this.disabled) {
+        Row() {
+          NotifySwipeDelete({
+            progress: swipeDeleteProgress(this.swipeOffsetX),
+            onTap: () => this.confirmDelete()
+          });
+        }
+        .width(-this.swipeOffsetX)
+        .clip(true);
+      }
+    }
+    .width('100%')
+    .clip(false)
+    .onSizeChange((_oldSize: SizeOptions, size: SizeOptions) => {
+      this.rowWidth = size.width as number;
+    })
+    .onGestureJudgeBegin((info: GestureInfo) => {
+      return info.type === GestureControl.GestureType.PAN_GESTURE && (this.disabled || this.deleting)
+        ? GestureJudgeResult.REJECT : GestureJudgeResult.CONTINUE;
+    })
+    .gesture(PanGesture({ direction: PanDirection.Horizontal })
+      .onActionStart((event: GestureEvent) => this.startSwipe(event.offsetX))
+      .onActionUpdate((event: GestureEvent) => this.updateSwipe(event.offsetX))
+      .onActionEnd((event: GestureEvent) => { this.finishSwipe(event.offsetX); })
+      .onActionCancel(() => this.cancelSwipe()));
+  }
+
+  /** 新开一行或禁用侧滑时只收起空闲行，删除中的位置保持冻结。 */
+  private closeInactiveSwipe(): void {
+    if (!this.deleting && (this.disabled || this.activeRowKey !== this.rowKey)) {
+      this.dragging = false;
+      this.settleSwipe(0);
+    }
+  }
+
+  private startSwipe(dragOffset: number): void {
+    if (this.disabled || this.deleting) {
+      return;
+    }
+    this.startOffset = this.swipeOffsetX;
+    this.dragging = true;
+    this.onActivate(this.rowKey);
+    this.updateSwipe(dragOffset);
+  }
+
+  private updateSwipe(dragOffset: number): void {
+    if (this.dragging) {
+      this.swipeOffsetX = notifySwipeOffset(this.startOffset, dragOffset, this.rowWidth);
+    }
+  }
+
+  /** 取松手时的最后位移；过线后到删除结果返回之前不再移动卡片。 */
+  private async finishSwipe(dragOffset: number): Promise<void> {
+    if (!this.dragging) {
+      return;
+    }
+    this.updateSwipe(dragOffset);
+    this.dragging = false;
+    if (this.disabled || this.swipeOffsetX > -SWIPE_DELETE_TOTAL_TRAVEL) {
+      const restOffset: number = this.disabled ? 0 : notifySwipeRestingOffset(this.swipeOffsetX);
+      this.settleSwipe(notifySwipeOffset(restOffset, 0, this.rowWidth));
+      return;
+    }
+    this.deleting = true;
+    let deleted: boolean = false;
+    try {
+      deleted = await this.onSwipeDelete();
+    } catch (_err) {
+      // 页面负责报错，行只负责恢复手势位置。
+    } finally {
+      if (!deleted && this.mounted) {
+        this.settleSwipe(0);
+        this.deleting = false;
+      }
+    }
+  }
+
+  private cancelSwipe(): void {
+    if (this.dragging) {
+      this.dragging = false;
+      this.settleSwipe(this.disabled ? 0 : notifySwipeRestingOffset(this.startOffset));
+    }
+  }
+
+  private confirmDelete(): void {
+    if (!this.disabled && !this.deleting) {
+      this.onConfirmDelete();
+    }
+  }
+
+  private settleSwipe(offset: number): void {
+    if (this.swipeOffsetX !== offset) {
+      this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+        this.swipeOffsetX = offset;
+      });
+    }
   }
 }
