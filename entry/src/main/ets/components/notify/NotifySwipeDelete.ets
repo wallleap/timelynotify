@@ -3,19 +3,23 @@ import {
   swipeTrashLidAngle
 } from './NotifySwipeDeleteState';
 
-/** 单行左滑删除图标的外部控制器，按滑动位移推送开盖进度。 */
-export class NotifySwipeDeleteController {
-  private progress: number = 0;
-  private listener: ((progress: number) => void) | null = null;
+let swipeNodeSequence: number = 0;
 
-  /** 订阅进度；组件出现时绑定，出现前已到达的进度会立即回放。 */
-  bind(listener: (progress: number) => void): void {
+/** 单行控制器把开盖进度和直删状态交给垃圾桶组件。 */
+export class NotifySwipeDeleteController {
+  readonly nodeId: string = `notify-swipe-row-${++swipeNodeSequence}`;
+  private progress: number = 0;
+  private deleting: boolean = false;
+  private listener: ((progress: number, deleting: boolean) => void) | null = null;
+
+  /** 操作区重新挂载时也沿用当前行状态。 */
+  bind(listener: (progress: number, deleting: boolean) => void): void {
     this.listener = listener;
-    listener(this.progress);
+    listener(this.progress, this.deleting);
   }
 
   /** 组件销毁时解除订阅，避免列表重建后旧组件继续接收进度。 */
-  unbind(listener: (progress: number) => void): void {
+  unbind(listener: (progress: number, deleting: boolean) => void): void {
     if (this.listener === listener) {
       this.listener = null;
     }
@@ -28,9 +32,24 @@ export class NotifySwipeDeleteController {
       return;
     }
     this.progress = clamped;
-    if (this.listener) {
-      this.listener(clamped);
+    this.listener?.(this.progress, this.deleting);
+  }
+
+  /** 两个原生长滑回调共用同一行门禁。 */
+  beginDelete(): boolean {
+    if (this.deleting) {
+      return false;
     }
+    this.deleting = true;
+    this.listener?.(this.progress, this.deleting);
+    return true;
+  }
+
+  /** 未删除的行复位后恢复短滑按钮。 */
+  cancelDelete(): void {
+    this.deleting = false;
+    this.progress = 0;
+    this.listener?.(this.progress, this.deleting);
   }
 
   /** 复位到合盖状态，供行复用或删除完成后的下一次滑动使用。 */
@@ -46,17 +65,20 @@ export struct NotifySwipeDelete {
   onTap: () => void = () => {
   };
   @State private progress: number = 0;
+  @State private deleting: boolean = false;
 
-  private progressListener: (progress: number) => void = (progress: number): void => {
+  private swipeListener: (progress: number, deleting: boolean) => void = (progress: number,
+    deleting: boolean): void => {
     this.progress = progress;
+    this.deleting = deleting;
   };
 
   aboutToAppear(): void {
-    this.controller.bind(this.progressListener);
+    this.controller.bind(this.swipeListener);
   }
 
   aboutToDisappear(): void {
-    this.controller.unbind(this.progressListener);
+    this.controller.unbind(this.swipeListener);
     this.controller.reset();
   }
 
@@ -86,8 +108,16 @@ export struct NotifySwipeDelete {
       .borderRadius(22)
       .backgroundColor($r('app.color.color_error'))
       .scale({ x: 0.94 + this.progress * 0.06, y: 0.94 + this.progress * 0.06 })
+      // 保留原生操作区的宽度，避免沙化期间重新布局侧滑位置。
+      .opacity(this.deleting ? 0 : 1)
+      .hitTestBehavior(this.deleting ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.deleting ? 'no-hide-descendants' : 'auto')
       .accessibilityText($r('app.string.common_delete'))
-      .onClick(() => this.onTap());
+      .onClick(() => {
+        if (!this.deleting) {
+          this.onTap();
+        }
+      });
     }
     .width(SWIPE_DELETE_ACTION_WIDTH)
     .height('100%')

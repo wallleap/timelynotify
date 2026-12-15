@@ -29,15 +29,17 @@ const cacheSource = fs.readFileSync(path.join(__dirname,
   '../entry/src/main/ets/services/MessageCacheStore.ets'), 'utf8');
 const listSource = fs.readFileSync(path.join(__dirname,
   '../entry/src/main/ets/components/notify/NotifyMessageList.ets'), 'utf8');
+const swipeSource = fs.readFileSync(path.join(__dirname,
+  '../entry/src/main/ets/components/notify/NotifySwipeDelete.ets'), 'utf8');
 const snackBarSource = fs.readFileSync(path.join(__dirname,
   '../entry/src/main/ets/components/notify/NotifyUndoSnackBar.ets'), 'utf8');
 
 /** 只提取真实撤销批次方法；页面状态、缓存和计时器使用隔离替身。 */
-function method(name) {
-  const start = viewSource.indexOf(`  private ${name}(`) >= 0 ? viewSource.indexOf(`  private ${name}(`) :
-    viewSource.indexOf(`  private async ${name}(`);
+function method(name, owner = viewSource) {
+  const start = owner.indexOf(`  private ${name}(`) >= 0 ? owner.indexOf(`  private ${name}(`) :
+    owner.indexOf(`  private async ${name}(`);
   assert.ok(start >= 0, `缺少方法 ${name}`);
-  return viewSource.slice(start, viewSource.indexOf('\n  }', start) + 4);
+  return owner.slice(start, owner.indexOf('\n  }', start) + 4);
 }
 
 function undoFixture() {
@@ -57,15 +59,15 @@ function undoFixture() {
       return id;
     },
     clearTimeout: id => state.timers.delete(id),
-    hilog: { warn() {} }, DOMAIN: 0, TAG: 'test',
+    hilog: { info() {}, warn() {} }, DOMAIN: 0, TAG: 'test',
     curves: { springCurve: () => ({}) }
   };
   const names = ['enqueueSwipeUndo', 'enqueueSwipeUndoMessages', 'scheduleSwipeUndoTimer',
     'extendSwipeUndoWindow', 'clearSwipeUndoBatch', 'requeueFailedSwipeUndo', 'cancelSwipeUndo',
     'presentSwipeUndoSnackBar', 'animateSwipeUndoSnackBarIn', 'dismissSwipeUndoSnackBar',
     'hideSwipeUndoSnackBarImmediately', 'restoreSwipeUndoMessages', 'undoSwipeDeletes',
-    'isSwipeUndoUiCurrent'];
-  vm.runInNewContext(ts.transpileModule(`class UndoHarness { ${names.map(method).join('\n')} }
+    'isSwipeUndoUiCurrent', 'performDeleteOne', 'runSwipeDelete'];
+  vm.runInNewContext(ts.transpileModule(`class UndoHarness { ${names.map(name => method(name)).join('\n')} }
     exports.UndoHarness = UndoHarness;`, {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }
   }).outputText, context);
@@ -84,6 +86,34 @@ function undoFixture() {
   return { view, state, message: (key, id) => ({ deviceKey: key, id }) };
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+/** 执行真实行控制器与列表收尾逻辑，原生节点和删除事务由测试控制。 */
+function swipeRowFixture() {
+  const pending = [];
+  const collapsed = [];
+  const context = {
+    notifyIdentity: message => JSON.stringify([message.deviceKey, message.id]),
+    ListItemSwipeActionManager: { collapse: node => collapsed.push(node) },
+    exports: {}
+  };
+  const methods = ['rowSwipeKey', 'swipeController', 'handleSwipeAction', 'restoreSwipeAction'];
+  const controller = swipeSource.slice(swipeSource.indexOf('let swipeNodeSequence'),
+    swipeSource.indexOf('@Component'));
+  const harness = `${controller}
+    class SwipeHarness { ${methods.map(name => method(name, listSource)).join('\n')} }
+    exports.SwipeHarness = SwipeHarness;`;
+  vm.runInNewContext(ts.transpileModule(harness, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }
+  }).outputText, context);
+  const list = new context.exports.SwipeHarness();
+  Object.assign(list, {
+    swipeControllers: new Map(),
+    swipeDisabled: false,
+    getUIContext: () => ({ getFrameNodeById: nodeId => nodeId }),
+    onSwipeDelete: message => new Promise((resolve, reject) => pending.push({ message, resolve, reject }))
+  });
+  return { list, pending, collapsed, message: { deviceKey: 'group-source', id: 1 } };
+}
 
 test('删除阈值等于操作区宽度加额外左滑距离', () => {
   assert.equal(SWIPE_DELETE_TOTAL_TRAVEL, SWIPE_DELETE_ACTION_WIDTH + SWIPE_DELETE_TRIGGER_DISTANCE);
@@ -284,25 +314,123 @@ test('撤销条入场退场使用弹簧动画并延迟卸载', () => {
   assert.doesNotMatch(snackBarSource, /\.transition\(/);
 });
 
-test('左滑直删先起沙再等待删除事务，失败时恢复卡片', () => {
-  const start = viewSource.indexOf('  private async performDeleteOne(');
-  assert.ok(start >= 0);
-  const methodBody = viewSource.slice(start, viewSource.indexOf('\n  }', start) + 4);
-  const deletePromise = methodBody.indexOf('const deletePromise');
-  const play = methodBody.indexOf('this.sandController.play(rowKey, target, snapshot, true)');
-  const awaitDelete = methodBody.indexOf('outcome = await deletePromise');
-  assert.ok(deletePromise >= 0 && play > deletePromise && awaitDelete > play);
-  assert.match(methodBody, /target\?\.restore\?\.\(\)/);
+test('左滑直删先起沙再等待删除事务，失败时恢复卡片', async () => {
+  const { view, message } = undoFixture();
+  const targetMessage = message('group-source', 1);
+  const events = [];
+  let finishDelete;
+  let finishPlayback;
+  const target = {
+    beginPending: () => () => {},
+    takeSwipeCapture: async () => ({}),
+    restore: () => {
+      events.push('restore');
+      finishPlayback();
+    }
+  };
+  Object.assign(view, {
+    swipeDeleteInFlight: new Set(),
+    captureManualDeleteRequest: ids => ({ ids, groupKey: null, viewAll: true }),
+    isSearchPreviewVisible: () => false,
+    deleteManualIds: () => new Promise(resolve => { finishDelete = resolve; }),
+    finishManualDeletion: async () => { events.push('finish'); },
+    sandController: {
+      find: () => target,
+      play: () => new Promise(resolve => {
+        events.push('play');
+        finishPlayback = resolve;
+      })
+    }
+  });
+  const pending = view.runSwipeDelete(targetMessage);
+  await flush();
+  assert.deepEqual(events, ['play']);
+  finishDelete({ deletedIds: [], remoteFailed: 1, localFailed: false });
+  assert.equal(await pending, false);
+  assert.deepEqual(events, ['play', 'restore', 'finish']);
+  assert.equal(view.undoSnackBarVisible, false);
+  assert.equal(view.swipeDeleteInFlight.size, 0);
 });
 
-test('直删受理后立即隐藏垃圾桶内容，原生操作区不会停留到沙化结束', () => {
-  const firstAction = listSource.indexOf('closeSwipeActions(this.rowSwipeKey(row.message!));');
-  const firstDelete = listSource.indexOf('this.onSwipeDelete(row.message!);');
-  assert.ok(firstAction >= 0 && firstDelete > firstAction);
-  assert.match(listSource,
-    /hideSwipeActionContent[\s\S]*hiddenSwipeKeys = \[\.\.\.this\.hiddenSwipeKeys, rowKey\][\s\S]*hiddenSwipeTimers\.set/);
-  assert.match(listSource,
-    /if \(this\.hiddenSwipeKeys\.indexOf\(rowKey\) >= 0\)[\s\S]*Row\(\)\.width\(SWIPE_DELETE_ACTION_WIDTH\)/);
+test('截图失败且选择会话已更新，直删成功仍移除该行并提供撤销', async () => {
+  const { view, message } = undoFixture();
+  const targetMessage = message('group-source', 1);
+  const retainedMessage = message('group-source', 2);
+  Object.assign(view, {
+    swipeDeleteInFlight: new Set(),
+    messages: [targetMessage, retainedMessage],
+    captureManualDeleteRequest: ids => ({ ids, groupKey: null, viewAll: true }),
+    isSearchPreviewVisible: () => false,
+    isManualDeleteUiCurrent: () => false,
+    applySingleDeleteSnapshot: () => false,
+    deleteManualIds: async ids => ({ deletedIds: ids, remoteFailed: 0, localFailed: false }),
+    finishManualDeletion: async () => {},
+    sandController: {
+      find: () => ({
+        beginPending: () => () => {},
+        takeSwipeCapture: async () => { throw new Error('截图不可用'); }
+      })
+    }
+  });
+  assert.equal(await view.runSwipeDelete(targetMessage), true);
+  assert.deepEqual(Array.from(view.messages), [retainedMessage]);
+  assert.deepEqual(Array.from(view.swipeUndoMessages), [targetMessage]);
+});
+
+test('平铺和展开组的长滑回调都进入同一删除处理', () => {
+  assert.equal(listSource.match(/if \(state === SwipeActionState\.ACTIONING\)/g)?.length, 2);
+  assert.equal(listSource.match(/onAction: \(\) => \{ this\.handleSwipeAction\(row\.message!\); \}/g)?.length, 2);
+});
+
+test('等待删除结果时保持垃圾桶隐藏，重复回调只提交一次，成功不复位', async () => {
+  const { list, pending, collapsed, message } = swipeRowFixture();
+  const controller = list.swipeController(list.rowSwipeKey(message));
+  const result = list.handleSwipeAction(message);
+  await list.handleSwipeAction(message);
+  assert.equal(pending.length, 1);
+  const visibility = [];
+  controller.bind((_offset, deleting) => visibility.push(deleting));
+  assert.deepEqual(visibility, [true]);
+  pending[0].resolve(true);
+  await result;
+  assert.deepEqual(visibility, [true]);
+  assert.deepEqual(collapsed, []);
+});
+
+test('失败只复位当前行，另一条正在删除的行仍隐藏垃圾桶', async () => {
+  const { list, pending, collapsed, message } = swipeRowFixture();
+  const other = { ...message, id: 2 };
+  const current = list.swipeController(list.rowSwipeKey(message));
+  const visibility = [];
+  current.bind((_offset, deleting) => visibility.push(deleting));
+  const first = list.handleSwipeAction(message);
+  const second = list.handleSwipeAction(other);
+  pending[0].resolve(false);
+  await first;
+  assert.deepEqual(collapsed, [current.nodeId]);
+  assert.deepEqual(visibility, [false, true, false]);
+  await list.handleSwipeAction(other);
+  assert.equal(pending.length, 2);
+  pending[1].resolve(true);
+  await second;
+  const retry = list.handleSwipeAction(message);
+  assert.equal(pending.length, 3);
+  pending[2].reject(new Error('删除回调异常'));
+  await retry;
+  assert.deepEqual(collapsed, [current.nodeId, current.nodeId]);
+});
+
+test('禁止直删时不提交事务，退出原生长滑状态后可再次发起', async () => {
+  const { list, pending, collapsed, message } = swipeRowFixture();
+  list.swipeDisabled = true;
+  await Promise.all([list.handleSwipeAction(message), list.handleSwipeAction(message)]);
+  assert.deepEqual(pending, []);
+  assert.deepEqual(collapsed, [list.swipeController(list.rowSwipeKey(message)).nodeId]);
+  list.swipeDisabled = false;
+  const retry = list.handleSwipeAction(message);
+  assert.equal(pending.length, 1);
+  pending[0].resolve(true);
+  await retry;
 });
 
 test('离页作废在途撤销，迟到写回不刷新当前界面', async () => {

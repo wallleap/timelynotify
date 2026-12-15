@@ -2023,7 +2023,7 @@ export struct NotifyView {
       onOpenGroup: (section: NotifySection) => this.handleGroupHeaderClick(section),
       onHeightChange: (groupKey: string, height: number) => this.updateGroupCardHeight(groupKey, height),
       onDeleteOne: (message: NotifyMessage) => this.confirmDeleteOne(message),
-      onSwipeDelete: (message: NotifyMessage) => this.handleSwipeDelete(message),
+      onSwipeDelete: (message: NotifyMessage) => this.runSwipeDelete(message),
       onOpenUrl: (url: string) => this.openUrl(url),
       onCopyCode: (code: string) => this.copyCode(code),
       onCopyUrl: (url: string) => this.copyUrl(url)
@@ -4481,36 +4481,30 @@ export struct NotifyView {
     });
   }
 
-  /** 左滑越过阈值后直接删除，不弹确认框；成功后加入 5 秒本机撤销批次。 */
-  private handleSwipeDelete(m: NotifyMessage): void {
-    this.runSwipeDelete(m).catch((err: Error) => {
-      hilog.warn(DOMAIN, TAG, '左滑删除通知失败：%{public}s', err.message);
-    });
-  }
-
-  /** 同一通知的直删只受理一次，防止原生手势回调重复触发并发删除。 */
-  private async runSwipeDelete(message: NotifyMessage): Promise<void> {
+  /** 回传直删结果，让列表只复位失败的卡片；同一通知的在途删除只受理一次。 */
+  private async runSwipeDelete(message: NotifyMessage): Promise<boolean> {
     const identity: string = notifyIdentity(message);
     if (this.swipeDeleteInFlight.has(identity)) {
-      return;
+      return false;
     }
     this.swipeDeleteInFlight.add(identity);
-    // 删除动画可能比旧撤销窗口更晚结束，受理新左滑时先续期，避免连续删除被拆成两批。
-    this.extendSwipeUndoWindow();
     try {
+      // 新左滑先延长旧撤销窗口，避免慢删除把连续操作拆成两批。
+      this.extendSwipeUndoWindow();
       const request: ManualDeleteRequest = this.captureManualDeleteRequest([identity], null, 1);
-      await this.performDeleteOne(message, request, false, true);
+      return await this.performDeleteOne(message, request, false, true);
     } catch (err) {
       showToast(this.getUIContext(), $r('app.string.notify_delete_failed_retry'));
-      throw new Error(err instanceof Error ? err.message : String(err));
+      hilog.warn(DOMAIN, TAG, '左滑删除通知失败：%{public}s', err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       this.swipeDeleteInFlight.delete(identity);
     }
   }
 
-  /** 单条删除主体：确认弹窗与左滑直删共用同一远端、本地、沙化和收尾链路。 */
+  /** 确认删除与直删共用删除事务，返回目标是否已实际删除。 */
   private async performDeleteOne(message: NotifyMessage, request: ManualDeleteRequest,
-    closeDetailOnSuccess: boolean, offerUndo: boolean): Promise<void> {
+    closeDetailOnSuccess: boolean, offerUndo: boolean): Promise<boolean> {
     const uiCtx: UIContext = this.getUIContext();
     const identity: string = notifyIdentity(message);
     const revision: number = this.syncRevision;
@@ -4531,13 +4525,15 @@ export struct NotifyView {
       // 直删在释放后立即起沙，删除事务并行执行，避免原生操作区展开时出现空白停顿。
       const deletePromise: Promise<ManualDeleteResult> =
         this.deleteManualIds(request.ids, request.groupKey, request);
-      snapshot = pendingSnapshot ? await pendingSnapshot : null;
+      snapshot = pendingSnapshot ? await pendingSnapshot.catch(() => null) : null;
       stopWaitingCue?.();
       const playbackUiCurrent: boolean = this.isSwipeUndoUiCurrent(request);
       const sameSurface: boolean = searchSurface === this.isSearchPreviewVisible() &&
         (!searchSurface || searchSeq === this.searchSeq);
       if (snapshot && playbackUiCurrent && sameSurface) {
-        playback = this.sandController.play(rowKey, target, snapshot, true);
+        playback = this.sandController.play(rowKey, target, snapshot, true).catch(() => {
+          hilog.warn(DOMAIN, TAG, '左滑沙化播放失败，继续处理删除结果');
+        });
       } else {
         snapshot?.release();
       }
@@ -4570,7 +4566,8 @@ export struct NotifyView {
     }
     const refreshStarted: number = Date.now();
     let updatedSingleSnapshot: boolean = false;
-    if (deleted && this.isManualDeleteUiCurrent(request)) {
+    // 选择会话可能被同步刷新推进；同一列表仍应立即移除已删除的复合身份。
+    if (deleted && (this.isManualDeleteUiCurrent(request) || offerUndo && this.isSwipeUndoUiCurrent(request))) {
       updatedSingleSnapshot = this.applySingleDeleteSnapshot(message, request, revision, grouped);
       if (!updatedSingleSnapshot) {
         // 快照已变时仍先移除已删除的行，再用真实数据校准范围和计数。
@@ -4598,6 +4595,7 @@ export struct NotifyView {
       notifyIdentity(this.selectedMessage) === identity) {
       this.showDetail = false;
     }
+    return deleted;
   }
 
   /** 新的左滑删除已受理时延长可见撤销窗口；成功后会由入队逻辑再次重新计时。 */
