@@ -9,6 +9,22 @@
       "value": "#1A120D"
     },
     {
+      "name": "color_undo_action",
+      "value": "#FFD8B5"
+    },
+    {
+      "name": "color_snackbar_surface",
+      "value": "#2B2427"
+    },
+    {
+      "name": "color_snackbar_progress",
+      "value": "#A2444A"
+    },
+    {
+      "name": "color_snackbar_text",
+      "value": "#FFF7F2"
+    },
+    {
       "name": "color_brand_container",
       "value": "#3D2518"
     },

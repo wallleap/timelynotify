@@ -79,6 +79,13 @@ export class SyncMeta {
   historyComplete: boolean = false;
 }
 
+/** 撤销删除的安全写回结果；已存在的新记录不会被旧快照覆盖。 */
+export interface RestoreMessagesResult {
+  ok: boolean;
+  restored: number;
+  skipped: number;
+}
+
 /** 分组加载结果：合并后的消息列表 + 每个 group_key 的真实总数 */
 export interface GroupedLoadResult {
   messages: NotifyMessage[];
@@ -728,6 +735,50 @@ export class MessageCacheStore {
       }
       hilog.warn(DOMAIN, TAG, 'upsertMessages 失败：%{public}s', formatError(err));
       return false;
+    }
+  }
+
+  /**
+   * 撤销删除时只补回当前缺失的记录，绝不覆盖同步链路刚写入的新版本。
+   * 已过期或非归档消息不再恢复；返回整体事务状态与可展示的恢复/跳过数量。
+   */
+  static async restoreMessagesIfAbsent(deviceKey: string,
+    messages: NotifyMessage[]): Promise<RestoreMessagesResult> {
+    const result: RestoreMessagesResult = { ok: true, restored: 0, skipped: 0 };
+    if (!messages || messages.length === 0) {
+      return result;
+    }
+    const db = await MessageCacheStore.getStore();
+    if (!db) {
+      result.ok = false;
+      return result;
+    }
+    let transaction: relationalStore.Transaction | null = null;
+    try {
+      transaction = await db.createTransaction();
+      const now: number = Date.now();
+      for (let i = 0; i < messages.length; i++) {
+        const message: NotifyMessage = messages[i];
+        if (!message.archive || message.isExpired(now)) {
+          result.skipped++;
+          continue;
+        }
+        const bucket: relationalStore.ValuesBucket = toBucket(deviceKey, message);
+        await transaction.insert(TABLE_MSG, bucket, relationalStore.ConflictResolution.ON_CONFLICT_IGNORE);
+        result.restored++;
+      }
+      await transaction.commit();
+      return result;
+    } catch (err) {
+      if (transaction) {
+        try {
+          await transaction.rollback();
+        } catch (rollbackErr) {
+          hilog.warn(DOMAIN, TAG, 'restoreMessagesIfAbsent 回滚失败：%{public}s', formatError(rollbackErr));
+        }
+      }
+      hilog.warn(DOMAIN, TAG, 'restoreMessagesIfAbsent 失败：%{public}s', formatError(err));
+      return { ok: false, restored: 0, skipped: 0 };
     }
   }
 

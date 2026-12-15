@@ -55,6 +55,7 @@ function fixture() {
     indexPageVisible: true, homeTabIndex: 0, keys: ['test-source'], loadSeq: 0,
     getVisibleHistoryKeys() { return this.keys; }, updateHoldingHandSubscription() {}, onSyncRevisionChanged() {},
     cancelContextSelection() {}, cancelHoldingHandAnimation() {}, resetSearchBottomButton() {},
+    cancelSwipeUndo() {},
     publishDetailSnapshot() {}, restoreDetailTimer: -1,
     stopSearchScrollSampling() {}, searchSeq: 0, searchBackTimer: -1, searchTimer: -1,
     groupSwitchTimer: -1, scrollToBottomTimer: -1 });
