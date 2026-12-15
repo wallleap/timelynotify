@@ -84,7 +84,7 @@ function fixture(t) {
     'applySingleDeleteSnapshot',
     'captureManualDeleteRequest', 'isManualDeleteUiCurrent', 'isManualDeleteConfirmationCurrent',
     'orderedManualDeleteSandCandidates', 'prepareManualDeleteSandBatch', 'playManualDeleteSandBatch',
-    'confirmDeleteAll', 'confirmDeleteGroup', 'confirmDeleteSelected', 'confirmDeleteOne',
+    'confirmDeleteAll', 'confirmDeleteGroup', 'confirmDeleteSelected', 'confirmDeleteOne', 'performDeleteOne',
     'toggleSelect', 'setSelected', 'enterEditMode', 'exitEditMode', 'openMessageDetail',
     'reconcileSelectedIdsAfterRefresh'];
   const methods = names.map(name => {

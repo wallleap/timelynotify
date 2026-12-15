@@ -185,6 +185,10 @@
       "value": "Delete"
     },
     {
+      "name": "common_undo",
+      "value": "Undo"
+    },
+    {
       "name": "common_loading",
       "value": "Loading..."
     },
@@ -1235,6 +1239,10 @@
     {
       "name": "notify_deleted_partial",
       "value": "Deleted %d. %d failed and were kept for retry"
+    },
+    {
+      "name": "notify_undo_failed",
+      "value": "Undo failed. Try again."
     },
     {
       "name": "notify_deleting_count",

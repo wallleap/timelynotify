@@ -6,7 +6,12 @@ import { NotifyMessageCard } from './NotifyMessageCard';
 import { NotifyGroupCard } from './NotifyGroupCard';
 import { NotifyGroupExpandedHeader } from './NotifyGroupExpandedHeader';
 import { NotifyGroupMessageRow } from './NotifyGroupMessageRow';
-import { NotifySwipeDelete } from './NotifySwipeDelete';
+import { NotifySwipeDelete, NotifySwipeDeleteController } from './NotifySwipeDelete';
+import {
+  SWIPE_DELETE_ACTION_WIDTH,
+  SWIPE_DELETE_TRIGGER_DISTANCE,
+  swipeDeleteProgress
+} from './NotifySwipeDeleteState';
 import { ListStatusFooter } from '../ListStatusFooter';
 import { isWithinNotifyPrefetchRange, NotifyPageCard, NotifyPageEntrance } from './NotifyPagination';
 import { NotifySandController, NotifySandRow } from './NotifySandRow';
@@ -39,6 +44,8 @@ export struct NotifyMessageList {
   @Prop isEditing: boolean = false;
   // 搜索或页面转场期间，隐藏的底层列表不响应长按。
   @Prop contextMenuDisabled: boolean = false;
+  // 多选、搜索转场、握姿切换或防窥期间禁用左滑直删，避免误触或泄露内容。
+  @Prop swipeDisabled: boolean = false;
   @Prop contextMenuScope: string = '';
   @Prop @Watch('reloadDataSource') selectedIds: string[] = [];
   @Prop @Watch('reloadDataSource') expandedGroups: string[] = [];
@@ -62,11 +69,17 @@ export struct NotifyMessageList {
   @Prop topInset: number = 0;
   // 「跳到底部」触发信号：页面每次自增，Watch 到变化后执行两段式定位滚动。
   @Prop @Watch('onScrollToBottomRequested') scrollToBottomSignal: number = 0;
-  listScroller: Scroller = new Scroller();
+  listScroller: ListScroller = new ListScroller();
   pageEntrance: NotifyPageEntrance = new NotifyPageEntrance();
   sandController: NotifySandController = new NotifySandController();
   // 主 List 唯一的数据源；分组内消息删除时可直接发送 onDataDelete。
   private dataSource: NotifyListDataSource = new NotifyListDataSource();
+  // 每个可见消息行独立持有开盖控制器，避免滑动时刷新整张列表。
+  private swipeControllers: Map<string, NotifySwipeDeleteController> =
+    new Map<string, NotifySwipeDeleteController>();
+  // 直删受理后立即隐藏操作区内容，避免原生收起动画期间垃圾桶继续停留在屏幕上。
+  @State private hiddenSwipeKeys: string[] = [];
+  private hiddenSwipeTimers: Map<string, number> = new Map<string, number>();
   // 当前可视区最后一个 ListItem 的绝对索引（由 onScrollIndex 维护），用于估算距末尾的剩余行数。
   private visibleEndIndex: number = 0;
   // 「跳到底部」自动滚动当前阶段；见顶部 AUTO_SCROLL_* 常量的状态机说明。
@@ -104,7 +117,7 @@ export struct NotifyMessageList {
   };
   onDeleteOne: (message: NotifyMessage) => void = (_message: NotifyMessage) => {
   };
-  onDeleteGroup: (section: NotifySection) => void = (_section: NotifySection) => {
+  onSwipeDelete: (message: NotifyMessage) => void = (_message: NotifyMessage) => {
   };
   onOpenUrl: (url: string) => void = (_url: string) => {
   };
@@ -141,6 +154,11 @@ export struct NotifyMessageList {
     this.reloadDataSource();
   }
 
+  aboutToDisappear(): void {
+    this.hiddenSwipeTimers.forEach((timer: number) => clearTimeout(timer));
+    this.hiddenSwipeTimers.clear();
+  }
+
   build() {
     List({ space: 0, scroller: this.listScroller }) {
       // 顶部占位：避让标题栏与覆盖在列表上层的错误 Banner，再留出与列表左右边距相同的间距。
@@ -162,9 +180,17 @@ export struct NotifyMessageList {
           }
           .swipeAction({
             end: {
-              builder: () => {
-                this.deleteOne(row.message!);
+              builder: () => { this.deleteOne(row.message!, this.rowSwipeKey(row.message!)); },
+              actionAreaDistance: SWIPE_DELETE_TRIGGER_DISTANCE,
+              onAction: () => {
+                if (!this.swipeDisabled) {
+                  this.closeSwipeActions(this.rowSwipeKey(row.message!));
+                  this.onSwipeDelete(row.message!);
+                }
               }
+            },
+            onOffsetChange: (offset: number) => {
+              this.swipeController(this.rowSwipeKey(row.message!)).setProgress(swipeDeleteProgress(offset));
             }
           });
         } else if (row.type === NOTIFY_LIST_ROW_GROUP_CARD && row.section !== null) {
@@ -177,13 +203,6 @@ export struct NotifyMessageList {
               content: (): void => { this.groupCardContent(row); }
             });
           }
-          .swipeAction({
-            end: {
-              builder: () => {
-                this.deleteGroup(row.section!);
-              }
-            }
-          });
         } else if (row.type === NOTIFY_LIST_ROW_GROUP_HEADER && row.section !== null) {
           ListItem() {
             this.expandedHeader(row.section);
@@ -201,9 +220,17 @@ export struct NotifyMessageList {
           }
           .swipeAction({
             end: {
-              builder: () => {
-                this.deleteOne(row.message!);
+              builder: () => { this.deleteOne(row.message!, this.rowSwipeKey(row.message!)); },
+              actionAreaDistance: SWIPE_DELETE_TRIGGER_DISTANCE,
+              onAction: () => {
+                if (!this.swipeDisabled) {
+                  this.closeSwipeActions(this.rowSwipeKey(row.message!));
+                  this.onSwipeDelete(row.message!);
+                }
               }
+            },
+            onOffsetChange: (offset: number) => {
+              this.swipeController(this.rowSwipeKey(row.message!)).setProgress(swipeDeleteProgress(offset));
             }
           });
         } else if (row.type === NOTIFY_LIST_ROW_GROUP_MORE && row.section !== null) {
@@ -529,20 +556,84 @@ export struct NotifyMessageList {
     // 数据结构变化（删除、展开/收起、刷新）会使「跳到底部」的目标索引失效，先中断在途自动滚动。
     this.interruptAutoScroll();
     if (!this.groupEnabled && this.dataSource.tryAppendFlatPage(this.messages, this.pageEntrance)) {
+      this.pruneSwipeControllers();
       return;
     }
     this.dataSource.sync(buildNotifyListRows(
       buildNotifySections(this.messages, this.groupTotals, this.groupEnabled), this.expandedGroups));
+    this.pruneSwipeControllers();
+  }
+
+  /** 消息行的稳定滑动键，与沙化行使用同一复合身份。 */
+  private rowSwipeKey(message: NotifyMessage): string {
+    return `list:${notifyIdentity(message)}`;
+  }
+
+  /** 获取或创建指定消息行的开盖控制器。 */
+  private swipeController(rowKey: string): NotifySwipeDeleteController {
+    let controller: NotifySwipeDeleteController | undefined = this.swipeControllers.get(rowKey);
+    if (!controller) {
+      controller = new NotifySwipeDeleteController();
+      this.swipeControllers.set(rowKey, controller);
+    }
+    return controller;
+  }
+
+  /** 释放后立即隐藏垃圾桶内容，但保持卡片当前位置直接起沙，不做复位。 */
+  private closeSwipeActions(rowKey: string): void {
+    this.hideSwipeActionContent(rowKey);
+  }
+
+  /** 立即隐藏垃圾桶内容；成功删除后行会被移除，失败时短延时恢复以便再次滑动。 */
+  private hideSwipeActionContent(rowKey: string): void {
+    if (this.hiddenSwipeKeys.indexOf(rowKey) < 0) {
+      this.hiddenSwipeKeys = [...this.hiddenSwipeKeys, rowKey];
+    }
+    const previous: number | undefined = this.hiddenSwipeTimers.get(rowKey);
+    if (previous !== undefined) {
+      clearTimeout(previous);
+    }
+    const timer: number = setTimeout(() => {
+      this.hiddenSwipeTimers.delete(rowKey);
+      this.hiddenSwipeKeys = this.hiddenSwipeKeys.filter((key: string) => key !== rowKey);
+    }, 600);
+    this.hiddenSwipeTimers.set(rowKey, timer);
+  }
+
+  /** 列表数据变化后丢弃已不可见行对应的控制器，避免长期运行累积。 */
+  private pruneSwipeControllers(): void {
+    const valid: Set<string> = new Set<string>();
+    for (let i: number = 0; i < this.dataSource.totalCount(); i++) {
+      const row: NotifyListRow = this.dataSource.getData(i);
+      if (row.message !== null) {
+        valid.add(this.rowSwipeKey(row.message));
+      }
+    }
+    const stale: string[] = [];
+    this.swipeControllers.forEach((_controller: NotifySwipeDeleteController, key: string) => {
+      if (!valid.has(key)) {
+        stale.push(key);
+      }
+    });
+    for (let i: number = 0; i < stale.length; i++) {
+      this.swipeControllers.delete(stale[i]);
+    }
   }
 
   @Builder
-  private deleteOne(message: NotifyMessage) {
-    NotifySwipeDelete({ onDelete: () => this.onDeleteOne(message) });
-  }
-
-  @Builder
-  private deleteGroup(section: NotifySection) {
-    NotifySwipeDelete({ onDelete: () => this.onDeleteGroup(section) });
+  private deleteOne(message: NotifyMessage, rowKey: string) {
+    if (this.hiddenSwipeKeys.indexOf(rowKey) >= 0) {
+      Row().width(SWIPE_DELETE_ACTION_WIDTH).height('100%');
+    } else {
+      NotifySwipeDelete({
+        controller: this.swipeController(rowKey),
+        onTap: () => {
+          if (!this.swipeDisabled) {
+            this.onDeleteOne(message);
+          }
+        }
+      });
+    }
   }
 
   @Builder

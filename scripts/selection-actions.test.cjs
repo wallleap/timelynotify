@@ -43,6 +43,7 @@ function fixture() {
     selectionGroupRequests: new Map(), getVisibleHistoryKeys() { return this.keys; },
     invalidateSelectedGroupCounts() {}, updateHoldingHandSubscription() {}, refreshSelectedGroupCounts() {},
     onSyncRevisionChanged() {}, cancelContextSelection() {}, cancelHoldingHandAnimation() {},
+    cancelSwipeUndo() {}, preserveDetailForNavigationRebuild() {},
     resetSearchBottomButton() {}, stopSearchScrollSampling() {},
     searchSeq: 0, loadSeq: 0, searchBackTimer: -1, searchTimer: -1, groupSwitchTimer: -1, scrollToBottomTimer: -1 });
   return { view, pending, notices, group: key => [{ group: key, identity: `${key}-loaded` }] };

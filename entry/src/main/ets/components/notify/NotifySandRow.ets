@@ -17,6 +17,8 @@ import {
 const SAND_DURATION_MS: number = NOTIFY_SAND_SWEEP_MS + NOTIFY_SAND_FLIGHT_MS;
 const SAND_MARGIN: number = 116;
 const SNAPSHOT_WAIT_MS: number = 220;
+const SWIPE_SNAPSHOT_DELAY_MS: number = 280;
+const PRIMED_SNAPSHOT_TTL_MS: number = 5000;
 const SAND_TAG: string = 'NotifySand';
 let sandNodeSequence: number = 0;
 
@@ -42,7 +44,10 @@ export class NotifySandSnapshot {
 export interface NotifySandTarget {
   beginPending: () => () => void;
   capture: () => Promise<NotifySandSnapshot | null>;
-  play: (snapshot: NotifySandSnapshot) => Promise<void>;
+  primeSwipeCapture?: () => void;
+  takeSwipeCapture?: () => Promise<NotifySandSnapshot | null>;
+  restore?: () => void;
+  play: (snapshot: NotifySandSnapshot, allowDetached?: boolean) => Promise<void>;
   cancel: () => void;
 }
 
@@ -73,14 +78,15 @@ export class NotifySandController {
     this.visibleRows.forEach((target: NotifySandTarget) => target.cancel());
   }
 
-  async play(key: string, target: NotifySandTarget, snapshot: NotifySandSnapshot): Promise<void> {
-    if (this.activeTargets.has(target) || this.find(key) !== target) {
+  async play(key: string, target: NotifySandTarget, snapshot: NotifySandSnapshot,
+    allowDetached: boolean = false): Promise<void> {
+    if (this.activeTargets.has(target) || (!allowDetached && this.find(key) !== target)) {
       snapshot.release();
       return;
     }
     this.activeTargets.add(target);
     try {
-      await target.play(snapshot);
+      await target.play(snapshot, allowDetached);
     } finally {
       this.activeTargets.delete(target);
     }
@@ -109,6 +115,9 @@ export struct NotifySandRow {
   private drawnFrames: number = 0;
   private visible: boolean = false;
   private pendingGeneration: number = 0;
+  private primedSnapshot: NotifySandSnapshot | null = null;
+  private primedGeneration: number = 0;
+  private primedReleaseTimer: number = -1;
   private snapshot: NotifySandSnapshot | null = null;
   private animator: AnimatorResult | null = null;
   private watchdog: number = -1;
@@ -117,9 +126,14 @@ export struct NotifySandRow {
   private target: NotifySandTarget = {
     beginPending: () => this.beginPendingCue(),
     capture: () => this.captureSnapshot(),
-    play: (snapshot: NotifySandSnapshot) => this.playSnapshot(snapshot),
+    primeSwipeCapture: () => this.primeSwipeSnapshot(),
+    takeSwipeCapture: () => this.takePrimedSnapshot(),
+    play: (snapshot: NotifySandSnapshot, allowDetached: boolean = false) =>
+      this.playSnapshot(snapshot, allowDetached),
+    restore: () => this.restoreCard(),
     cancel: () => {
       this.pendingCue = false;
+      this.releasePrimedSnapshot();
       this.finishPlayback();
     }
   };
@@ -181,6 +195,74 @@ export struct NotifySandRow {
     return snapshot;
   }
 
+  /** 原生滑动操作区收起后再截帧，避免组件快照在滑动事务中一直等待。 */
+  private async captureSnapshotAfterSwipe(): Promise<NotifySandSnapshot | null> {
+    await new Promise<void>((resolve: () => void) => setTimeout(resolve, SWIPE_SNAPSHOT_DELAY_MS));
+    return this.captureSnapshot();
+  }
+
+  /** 手指按下时立即开始截帧，避开原生滑动事务启动后快照无法完成的问题。 */
+  private primeSwipeSnapshot(): void {
+    if (!this.visible || this.privacyBlur || this.showingSand || this.hideCard) {
+      return;
+    }
+    if (this.primedSnapshot || this.widthVp <= 0 || this.heightVp <= 0) {
+      return;
+    }
+    let bitmap: image.PixelMap | null = null;
+    try {
+      bitmap = this.getUIContext().getComponentSnapshot().getSync(this.nodeId, { scale: 0.5 });
+      const particles: NotifySandParticle[] = createNotifySand(this.widthVp, this.heightVp);
+      if (particles.length === 0) {
+        return;
+      }
+      this.primedSnapshot = new NotifySandSnapshot(bitmap, particles, this.widthVp, this.heightVp);
+      bitmap = null;
+      this.schedulePrimedSnapshotRelease(this.primedGeneration);
+    } catch (_err) {
+      // 组件尚未完成布局时跳过预抓，删除仍走普通截帧回退。
+    } finally {
+      bitmap?.release().catch(() => {});
+    }
+  }
+
+  /** 消费按下时同步预抓的快照；没有预抓结果时回退到删除后的普通截帧。 */
+  private async takePrimedSnapshot(): Promise<NotifySandSnapshot | null> {
+    const ready: NotifySandSnapshot | null = this.primedSnapshot;
+    if (ready) {
+      this.clearPrimedSnapshotRelease();
+      this.primedSnapshot = null;
+      return ready;
+    }
+    return this.captureSnapshotAfterSwipe();
+  }
+
+  /** 未触发删除时主动释放预抓快照，避免触碰普通卡片后长期占用图像内存。 */
+  private schedulePrimedSnapshotRelease(generation: number): void {
+    this.clearPrimedSnapshotRelease();
+    this.primedReleaseTimer = setTimeout(() => {
+      this.primedReleaseTimer = -1;
+      if (generation === this.primedGeneration) {
+        this.releasePrimedSnapshot();
+      }
+    }, PRIMED_SNAPSHOT_TTL_MS);
+  }
+
+  private clearPrimedSnapshotRelease(): void {
+    if (this.primedReleaseTimer >= 0) {
+      clearTimeout(this.primedReleaseTimer);
+      this.primedReleaseTimer = -1;
+    }
+  }
+
+  private releasePrimedSnapshot(): void {
+    this.primedGeneration++;
+    this.clearPrimedSnapshotRelease();
+    this.primedSnapshot?.release();
+    this.primedSnapshot = null;
+    this.controller.update(this.rowKey, this.target, this.visible);
+  }
+
   private async readSnapshot(width: number, height: number): Promise<NotifySandSnapshot | null> {
     let bitmap: image.PixelMap | null = null;
     try {
@@ -200,11 +282,14 @@ export struct NotifySandRow {
     return null;
   }
 
-  private playSnapshot(snapshot: NotifySandSnapshot): Promise<void> {
-    if (!this.visible || this.privacyBlur || Math.abs(snapshot.width - this.widthVp) > 1 ||
+  private playSnapshot(snapshot: NotifySandSnapshot, allowDetached: boolean): Promise<void> {
+    if ((!this.visible && !allowDetached) || this.privacyBlur || Math.abs(snapshot.width - this.widthVp) > 1 ||
       Math.abs(snapshot.height - this.heightVp) > 1) {
       snapshot.release();
       return Promise.resolve();
+    }
+    if (allowDetached) {
+      this.visible = true;
     }
     this.snapshot = snapshot;
     this.playbackRequestedAt = Date.now();
@@ -217,6 +302,16 @@ export struct NotifySandRow {
       this.watchdog = setTimeout(() => this.finishPlayback(), SAND_DURATION_MS + 250);
       this.showingSand = true;
     });
+  }
+
+  /** 乐观起沙后若删除失败，取消动画并把原卡片恢复到正常高度和可见状态。 */
+  private restoreCard(): void {
+    this.pendingCue = false;
+    this.releasePrimedSnapshot();
+    this.finishPlayback();
+    this.hideCard = false;
+    this.reservedHeight = -1;
+    this.controller.update(this.rowKey, this.target, this.visible);
   }
 
   private startPlayback(): void {
@@ -362,9 +457,16 @@ export struct NotifySandRow {
     .width('100%')
     .height(this.reservedHeight >= 0 ? this.reservedHeight : 'auto')
     .clip(false)
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.primeSwipeSnapshot();
+      }
+    })
     .onVisibleAreaChange([0], (visible: boolean, ratio: number) => {
       this.visible = visible && ratio > 0;
-      this.controller.update(this.rowKey, this.target, this.visible);
+      // 原生滑动会暂时上报不可见；预抓快照或播放期间仍须保留目标供直删消费。
+      const retainForSwipe: boolean = this.primedSnapshot !== null || this.showingSand;
+      this.controller.update(this.rowKey, this.target, this.visible || retainForSwipe);
       if (!this.visible) this.pendingCue = false;
     }, false);
   }

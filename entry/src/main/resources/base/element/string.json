@@ -185,6 +185,10 @@
       "value": "删除"
     },
     {
+      "name": "common_undo",
+      "value": "撤销"
+    },
+    {
       "name": "common_loading",
       "value": "加载中…"
     },
@@ -1235,6 +1239,10 @@
     {
       "name": "notify_deleted_partial",
       "value": "已删除 %d 条，%d 条删除失败，已保留待重试"
+    },
+    {
+      "name": "notify_undo_failed",
+      "value": "撤销失败，请重试"
     },
     {
       "name": "notify_deleting_count",

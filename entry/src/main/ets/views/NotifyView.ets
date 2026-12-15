@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { display, LengthMetrics, mediaquery, UIContext } from '@kit.ArkUI';
+import { curves, display, LengthMetrics, mediaquery, UIContext } from '@kit.ArkUI';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { common, Want } from '@kit.AbilityKit';
 import { ServerEntry } from '../model/ServerEntry';
@@ -76,6 +76,11 @@ import { NotifyContentState } from '../components/notify/NotifyContentState';
 import { NotifyRefreshHeader } from '../components/notify/NotifyRefreshHeader';
 import { NotifyGroupStateUtils } from '../components/notify/NotifyGroupStateUtils';
 import { NotifyMessageList } from '../components/notify/NotifyMessageList';
+import { NotifyUndoSnackBar } from '../components/notify/NotifyUndoSnackBar';
+import {
+  SWIPE_UNDO_DURATION_MS,
+  swipeUndoBatchActive
+} from '../components/notify/NotifySwipeDeleteState';
 import { NotifyListDataSource, NotifyListRow } from '../components/notify/NotifyListDataSource';
 import { isWithinNotifyPrefetchRange, NotifyPageCard, NotifyPageEntrance } from '../components/notify/NotifyPagination';
 import { NotifySandController, NotifySandRow, NotifySandSnapshot, NotifySandTarget } from
@@ -114,6 +119,13 @@ interface ManualDeleteResult {
   deletedIds: string[];
   remoteFailed: number;
   localFailed: boolean;
+}
+
+/** 撤销写回结果：失败项只包含仍可按设备重试的消息。 */
+interface SwipeUndoRestoreResult {
+  failed: NotifyMessage[];
+  restored: number;
+  skipped: number;
 }
 
 /** 用户确认的删除目标及界面归属；仅存内存，不持久化或记录服务器凭据。 */
@@ -312,6 +324,20 @@ export struct NotifyView {
   @State searchCompactStartIconSize: number = 24;
   // 视图模式：true=显示所有服务器的通知，false=只显示当前服务器
   @State viewAll: boolean = true;
+  // 左滑直删的撤销批次：5 秒窗口内连续删除合并为一条撤销条。
+  @State private undoSnackBarVisible: boolean = false;
+  // 撤销条独立维护挂载与展开态，让入场和退场都走弹簧动画而不是直接增删节点。
+  @State private undoSnackBarMounted: boolean = false;
+  @State private undoSnackBarShown: boolean = false;
+  @State private undoSnackBarCount: number = 0;
+  private swipeUndoMessages: NotifyMessage[] = [];
+  private swipeUndoDeadline: number = 0;
+  private swipeUndoTimer: number = -1;
+  private undoSnackBarEnterTimer: number = -1;
+  private undoSnackBarExitTimer: number = -1;
+  private swipeUndoRestoring: boolean = false;
+  private swipeUndoRestoreToken: number = 0;
+  private swipeDeleteInFlight: Set<string> = new Set<string>();
   // 左滑互斥：当前展开左滑的消息 ID（-1 表示无）
   @StorageProp('statusBarHeight') statusBarHeight: number = 36;
   @StorageProp('navBarHeight') navBarHeight: number = 0;
@@ -321,6 +347,7 @@ export struct NotifyView {
   @StorageProp(KEY_HOME_TAB_INDEX) @Watch('onHomeTabIndexChanged') homeTabIndex: number = 0;
   @StorageProp(KEY_NOTIFY_REFRESH_SIGNAL) @Watch('onRefreshSignalChanged') refreshSignal: number = 0;
   @StorageProp(KEY_NOTIFY_OPEN_REQUEST) @Watch('onOpenRequestChanged') openRequest: string = '';
+  @StorageProp(KEY_ANTI_PEEP_BLUR) private antiPeepBlur: boolean = false;
   // 主页只发送退出请求，不直接修改 searchActive，以保留取消动画和列表位置恢复。
   @StorageProp(KEY_NOTIFY_SEARCH_BACK_SIGNAL) @Watch('handleSearchBack') searchBackSignal: number = 0;
   @StorageProp(KEY_INDEX_PAGE_VISIBLE) @Watch('onPageVisibleChanged') indexPageVisible: boolean = true;
@@ -369,7 +396,7 @@ export struct NotifyView {
   private scrollToBottomTimer: number = -1;
   // 防止前后台刷新和点击信号同时到达时重复同步、重复打开详情。
   private openingPushNotice: boolean = false;
-  private scroller: Scroller = new Scroller();
+  private scroller: ListScroller = new ListScroller();
   // 搜索内容独立滚动；空状态也保持 List 挂载，供 HDS 标题栏正确采样。
   private searchScroller: Scroller = new Scroller();
   private searchDataSource: NotifyListDataSource = new NotifyListDataSource();
@@ -511,6 +538,7 @@ export struct NotifyView {
     this.loadExpandedGroups();
     this.onChange = (_list: ServerEntry[], _curId: string): void => {
       this.sandController.cancel();
+      this.cancelSwipeUndo();
       this.cancelContextSelection();
       this.resetSearchBottomButton();
       this.suppressBottomButtonUntilUserScroll = false;
@@ -547,6 +575,7 @@ export struct NotifyView {
 
   aboutToDisappear() {
     this.sandController?.cancel();
+    this.cancelSwipeUndo();
     this.preserveDetailForNavigationRebuild();
     if (this.restoreDetailTimer >= 0) {
       clearTimeout(this.restoreDetailTimer);
@@ -1724,23 +1753,48 @@ export struct NotifyView {
   }
 
   build() {
-    // 一多双栏/三栏形态：详情内嵌为右侧固定宽面板，左边主内容靠左占剩余宽度；
-    // 窄屏（<750vp）无此分支，走 mainLayout 原生形态（详情由 bindSheet 弹出）
-    if (this.detailInlineMode && this.showDetail && this.selectedMessage !== null) {
-      Row() {
-        Column() {
-          this.mainLayout();
-        }
-        .layoutWeight(1)
-        .height('100%')
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 一多双栏/三栏形态：详情内嵌为右侧固定宽面板，左边主内容靠左占剩余宽度；
+      // 窄屏（<750vp）无此分支，走 mainLayout 原生形态（详情由 bindSheet 弹出）
+      if (this.detailInlineMode && this.showDetail && this.selectedMessage !== null) {
+        Row() {
+          Column() {
+            this.mainLayout();
+          }
+          .layoutWeight(1)
+          .height('100%')
 
-        this.inlineDetailPanel();
+          this.inlineDetailPanel();
+        }
+        .width('100%')
+        .height('100%')
+      } else {
+        this.mainLayout();
       }
-      .width('100%')
-      .height('100%')
-    } else {
-      this.mainLayout();
+
+      if (this.undoSnackBarMounted) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          NotifyUndoSnackBar({
+            count: this.undoSnackBarCount,
+            deadline: this.swipeUndoDeadline,
+            bottomOffset: this.contentBottomClearance() + 12,
+            onUndo: () => this.undoSwipeDeletes()
+          })
+            .scale({
+              x: this.undoSnackBarShown ? 1 : 0.86,
+              y: this.undoSnackBarShown ? 1 : 0.86
+            })
+            .translate({ y: this.undoSnackBarShown ? 0 : 22 })
+            .opacity(this.undoSnackBarShown ? 1 : 0);
+        }
+        .width('100%')
+        .height('100%')
+        // 退场期间不拦截点击；稳定显示后透明命中只让撤销条自身接收点击。
+        .hitTestBehavior(this.undoSnackBarShown ? HitTestMode.Transparent : HitTestMode.None);
+      }
     }
+    .width('100%')
+    .height('100%');
   }
 
   /** 主布局（原 build 主体）：沉浸/降级两种形态，窄屏时半模态详情挂载于此。 */
@@ -1906,6 +1960,8 @@ export struct NotifyView {
       messages: this.messages,
       contextMenuScope: this.getVisibleHistoryKeys().join('|'),
       contextMenuDisabled: this.searchActive && this.isSearchPreviewVisible() || this.searchTransitioning,
+      swipeDisabled: this.isEditing || this.searchActive || this.searchTransitioning ||
+        this.searchCollapseTransitioning || this.handSwitching || this.antiPeepBlur,
       onContextAction: (action: NotifyContextAction, target: NotifyContextTarget) => this.handleContextAction(action, target),
       isEditing: this.isEditing,
       selectedIds: this.selectedIds,
@@ -1967,7 +2023,7 @@ export struct NotifyView {
       onOpenGroup: (section: NotifySection) => this.handleGroupHeaderClick(section),
       onHeightChange: (groupKey: string, height: number) => this.updateGroupCardHeight(groupKey, height),
       onDeleteOne: (message: NotifyMessage) => this.confirmDeleteOne(message),
-      onDeleteGroup: (section: NotifySection) => this.confirmDeleteGroup(section),
+      onSwipeDelete: (message: NotifyMessage) => this.handleSwipeDelete(message),
       onOpenUrl: (url: string) => this.openUrl(url),
       onCopyCode: (code: string) => this.copyCode(code),
       onCopyUrl: (url: string) => this.copyUrl(url)
@@ -4080,6 +4136,16 @@ export struct NotifyView {
       request.detailGeneration === this.detailPresentationGeneration && request.detailVisible === this.showDetail;
   }
 
+  /**
+   * 撤销入口只关心删除发生时的页面、范围和服务器是否仍一致。
+   * 列表刷新会推进选择会话，但不应因此吞掉已经完成的左滑删除撤销窗口。
+   */
+  private isSwipeUndoUiCurrent(request: ManualDeleteRequest): boolean {
+    return this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0 &&
+      request.viewAll === this.viewAll &&
+      (request.viewAll || request.serverId === (ServerManager.getInstance().getCurrentServer()?.id ?? ''));
+  }
+
   /** 确认前同时核对来源和远端配置，已变化的旧确认不启动删除。 */
   private isManualDeleteConfirmationCurrent(request: ManualDeleteRequest): boolean {
     const current: ServerEntry[] = ServerManager.getInstance().getList();
@@ -4201,7 +4267,8 @@ export struct NotifyView {
   }
 
   private async finishManualDeletion(result: ManualDeleteResult, uiCtx: UIContext,
-    request?: ManualDeleteRequest, updatedSingleSnapshot: boolean = false): Promise<void> {
+    request?: ManualDeleteRequest, updatedSingleSnapshot: boolean = false,
+    suppressSuccessToast: boolean = false): Promise<void> {
     let ownsUi: boolean = request === undefined || this.isManualDeleteUiCurrent(request);
     if (result.deletedIds.length > 0 && (request === undefined ||
       this.holdingHandViewMounted && this.indexPageVisible && this.homeTabIndex === 0)) {
@@ -4220,7 +4287,7 @@ export struct NotifyView {
       showToast(uiCtx, $r('app.string.notify_delete_failed_retry'));
     } else if (result.remoteFailed > 0) {
       showToast(uiCtx, $r('app.string.notify_deleted_partial', result.deletedIds.length, result.remoteFailed));
-    } else {
+    } else if (!suppressSuccessToast) {
       showToast(uiCtx, $r('app.string.notify_deleted_count', result.deletedIds.length));
     }
   }
@@ -4397,7 +4464,6 @@ export struct NotifyView {
   }
 
   private confirmDeleteOne(m: NotifyMessage, closeDetailOnSuccess: boolean = false): void {
-    const uiCtx: UIContext = this.getUIContext();
     const identity: string = notifyIdentity(m);
     const request: ManualDeleteRequest = this.captureManualDeleteRequest([identity], null, 1);
     // 正文按是否解密失败二选一；存在标题时以 %s 资源追加引用行后整体作为确认框消息
@@ -4411,59 +4477,363 @@ export struct NotifyView {
       if (!confirmed || !this.isManualDeleteConfirmationCurrent(request)) {
         return;
       }
-      const revision: number = this.syncRevision;
-      const grouped: boolean = this.groupEnabled;
-      const searchSeq: number = this.searchSeq;
-      const searchSurface: boolean = this.isSearchPreviewVisible();
-      const rowKey: string = `${searchSurface ? 'search' : 'list'}:${identity}`;
-      const target: NotifySandTarget | undefined = this.sandController?.isPlaying() ? undefined :
-        this.sandController?.find(rowKey);
-      // 先给可见行确认反馈，同步让出和本地事务不阻塞沙粒起势。
-      const stopWaitingCue: (() => void) | undefined = target?.beginPending();
-      const deleteStarted: number = Date.now();
-      const pendingSnapshot: Promise<NotifySandSnapshot | null> | undefined = target?.capture();
-      const outcome: ManualDeleteResult = await this.deleteManualIds(request.ids, request.groupKey, request);
-      const deleted: boolean = outcome.deletedIds.indexOf(identity) >= 0;
-      const snapshot: NotifySandSnapshot | null = pendingSnapshot ? await pendingSnapshot : null;
+      await this.performDeleteOne(m, request, closeDetailOnSuccess, false);
+    });
+  }
+
+  /** 左滑越过阈值后直接删除，不弹确认框；成功后加入 5 秒本机撤销批次。 */
+  private handleSwipeDelete(m: NotifyMessage): void {
+    this.runSwipeDelete(m).catch((err: Error) => {
+      hilog.warn(DOMAIN, TAG, '左滑删除通知失败：%{public}s', err.message);
+    });
+  }
+
+  /** 同一通知的直删只受理一次，防止原生手势回调重复触发并发删除。 */
+  private async runSwipeDelete(message: NotifyMessage): Promise<void> {
+    const identity: string = notifyIdentity(message);
+    if (this.swipeDeleteInFlight.has(identity)) {
+      return;
+    }
+    this.swipeDeleteInFlight.add(identity);
+    // 删除动画可能比旧撤销窗口更晚结束，受理新左滑时先续期，避免连续删除被拆成两批。
+    this.extendSwipeUndoWindow();
+    try {
+      const request: ManualDeleteRequest = this.captureManualDeleteRequest([identity], null, 1);
+      await this.performDeleteOne(message, request, false, true);
+    } catch (err) {
+      showToast(this.getUIContext(), $r('app.string.notify_delete_failed_retry'));
+      throw new Error(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.swipeDeleteInFlight.delete(identity);
+    }
+  }
+
+  /** 单条删除主体：确认弹窗与左滑直删共用同一远端、本地、沙化和收尾链路。 */
+  private async performDeleteOne(message: NotifyMessage, request: ManualDeleteRequest,
+    closeDetailOnSuccess: boolean, offerUndo: boolean): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const identity: string = notifyIdentity(message);
+    const revision: number = this.syncRevision;
+    const grouped: boolean = this.groupEnabled;
+    const searchSeq: number = this.searchSeq;
+    const searchSurface: boolean = this.isSearchPreviewVisible();
+    const rowKey: string = `${searchSurface ? 'search' : 'list'}:${identity}`;
+    const target: NotifySandTarget | undefined = this.sandController?.find(rowKey);
+    // 先给可见行确认反馈，同步让出和本地事务不阻塞沙粒起势。
+    const stopWaitingCue: (() => void) | undefined = target?.beginPending();
+    const deleteStarted: number = Date.now();
+    const pendingSnapshot: Promise<NotifySandSnapshot | null> | undefined =
+      offerUndo && target?.takeSwipeCapture ? target.takeSwipeCapture() : target?.capture();
+    let outcome: ManualDeleteResult;
+    let snapshot: NotifySandSnapshot | null = null;
+    let playback: Promise<void> | null = null;
+    if (offerUndo && target?.takeSwipeCapture) {
+      // 直删在释放后立即起沙，删除事务并行执行，避免原生操作区展开时出现空白停顿。
+      const deletePromise: Promise<ManualDeleteResult> =
+        this.deleteManualIds(request.ids, request.groupKey, request);
+      snapshot = pendingSnapshot ? await pendingSnapshot : null;
       stopWaitingCue?.();
-      hilog.info(DOMAIN, TAG, 'single_delete_ready_ms=%{public}d deleted=%{public}s',
-        Date.now() - deleteStarted, String(deleted));
+      const playbackUiCurrent: boolean = this.isSwipeUndoUiCurrent(request);
+      const sameSurface: boolean = searchSurface === this.isSearchPreviewVisible() &&
+        (!searchSurface || searchSeq === this.searchSeq);
+      if (snapshot && playbackUiCurrent && sameSurface) {
+        playback = this.sandController.play(rowKey, target, snapshot, true);
+      } else {
+        snapshot?.release();
+      }
+      snapshot = null;
+      outcome = await deletePromise;
+    } else {
+      outcome = await this.deleteManualIds(request.ids, request.groupKey, request);
+      const deletedBeforePlayback: boolean = outcome.deletedIds.indexOf(identity) >= 0;
+      snapshot = pendingSnapshot ? await pendingSnapshot : null;
+      stopWaitingCue?.();
+      const playbackUiCurrent: boolean = this.isManualDeleteUiCurrent(request);
       if (snapshot) {
-        if (target && deleted && this.isManualDeleteUiCurrent(request) &&
+        if (target && deletedBeforePlayback && playbackUiCurrent &&
           searchSurface === this.isSearchPreviewVisible() && (!searchSurface || searchSeq === this.searchSeq)) {
-          await this.sandController.play(rowKey, target, snapshot);
+          playback = this.sandController.play(rowKey, target, snapshot, false);
         } else {
           snapshot.release();
         }
       }
-      const refreshStarted: number = Date.now();
-      let updatedSingleSnapshot: boolean = false;
-      if (deleted && this.isManualDeleteUiCurrent(request)) {
-        updatedSingleSnapshot = this.applySingleDeleteSnapshot(m, request, revision, grouped);
-        if (!updatedSingleSnapshot) {
-          // 快照已变时仍先移除已删除的行，再用真实数据校准范围和计数。
-          this.messages = this.messages.filter((message: NotifyMessage) => notifyIdentity(message) !== identity);
+      snapshot = null;
+    }
+    const deleted: boolean = outcome.deletedIds.indexOf(identity) >= 0;
+    hilog.info(DOMAIN, TAG, 'single_delete_ready_ms=%{public}d deleted=%{public}s',
+      Date.now() - deleteStarted, String(deleted));
+    if (playback !== null) {
+      if (offerUndo && !deleted) {
+        target?.restore?.();
+      }
+      await playback;
+    }
+    const refreshStarted: number = Date.now();
+    let updatedSingleSnapshot: boolean = false;
+    if (deleted && this.isManualDeleteUiCurrent(request)) {
+      updatedSingleSnapshot = this.applySingleDeleteSnapshot(message, request, revision, grouped);
+      if (!updatedSingleSnapshot) {
+        // 快照已变时仍先移除已删除的行，再用真实数据校准范围和计数。
+        this.messages = this.messages.filter((item: NotifyMessage) => notifyIdentity(item) !== identity);
+      }
+      if (searchSurface && searchSeq === this.searchSeq) {
+        this.searchResults = this.searchResults.filter((item: NotifyMessage) => notifyIdentity(item) !== identity);
+      }
+    }
+    await this.finishManualDeletion(outcome, uiCtx, request, updatedSingleSnapshot, offerUndo);
+    if (deleted && offerUndo && this.isSwipeUndoUiCurrent(request)) {
+      this.enqueueSwipeUndo(message);
+    }
+    if (deleted) {
+      hilog.info(DOMAIN, TAG, 'single_delete_local_update=%{public}s list_update_ms=%{public}d',
+        String(updatedSingleSnapshot), Date.now() - refreshStarted);
+    }
+    // 同一消息被重新打开也属于新的详情，不能被旧删除请求关闭。
+    if (deleted && closeDetailOnSuccess &&
+      request.detailVisible && this.showDetail && request.detailGeneration === this.detailPresentationGeneration &&
+      request.contextGeneration === this.contextActionGeneration && this.holdingHandViewMounted &&
+      request.viewAll === this.viewAll && (request.viewAll ||
+        request.serverId === (ServerManager.getInstance().getCurrentServer()?.id ?? '')) &&
+      this.indexPageVisible && this.homeTabIndex === 0 && this.selectedMessage !== null &&
+      notifyIdentity(this.selectedMessage) === identity) {
+      this.showDetail = false;
+    }
+  }
+
+  /** 新的左滑删除已受理时延长可见撤销窗口；成功后会由入队逻辑再次重新计时。 */
+  private extendSwipeUndoWindow(): void {
+    if (!this.undoSnackBarVisible || !swipeUndoBatchActive(this.swipeUndoDeadline, Date.now())) {
+      return;
+    }
+    this.swipeUndoDeadline = Date.now() + SWIPE_UNDO_DURATION_MS;
+    this.scheduleSwipeUndoTimer();
+  }
+
+  /** 将左滑删除加入当前撤销批次；首次删除开始固定 5 秒窗口，后续删除只累加数量。 */
+  private enqueueSwipeUndo(message: NotifyMessage): void {
+    this.enqueueSwipeUndoMessages([message]);
+  }
+
+  /** 批量加入撤销项；同一复合身份只保留一份，每次新删除都重新开始 5 秒窗口。 */
+  private enqueueSwipeUndoMessages(messages: NotifyMessage[]): void {
+    const now: number = Date.now();
+    if (!swipeUndoBatchActive(this.swipeUndoDeadline, now)) {
+      this.clearSwipeUndoBatch();
+    }
+    this.swipeUndoDeadline = now + SWIPE_UNDO_DURATION_MS;
+    this.scheduleSwipeUndoTimer();
+    for (let i: number = 0; i < messages.length; i++) {
+      const identity: string = notifyIdentity(messages[i]);
+      this.swipeUndoMessages = this.swipeUndoMessages.filter((item: NotifyMessage) =>
+        notifyIdentity(item) !== identity);
+      this.swipeUndoMessages.push(messages[i]);
+    }
+    this.undoSnackBarCount = this.swipeUndoMessages.length;
+    this.undoSnackBarVisible = this.undoSnackBarCount > 0;
+    if (this.undoSnackBarVisible) {
+      this.presentSwipeUndoSnackBar();
+    }
+  }
+
+  /** 按批次截止时间启动一次性收尾计时器；每次触发都重新核对 deadline。 */
+  private scheduleSwipeUndoTimer(): void {
+    if (this.swipeUndoTimer >= 0) {
+      clearTimeout(this.swipeUndoTimer);
+    }
+    const remaining: number = Math.max(0, this.swipeUndoDeadline - Date.now());
+    this.swipeUndoTimer = setTimeout(() => {
+      this.swipeUndoTimer = -1;
+      if (swipeUndoBatchActive(this.swipeUndoDeadline, Date.now())) {
+        this.scheduleSwipeUndoTimer();
+      } else {
+        this.clearSwipeUndoBatch();
+      }
+    }, remaining);
+  }
+
+  /** 关闭撤销条并释放批次；服务端副本已由原删除链路移除，不再延时调用 DELETE。 */
+  private clearSwipeUndoBatch(animated: boolean = true): void {
+    if (this.swipeUndoTimer >= 0) {
+      clearTimeout(this.swipeUndoTimer);
+      this.swipeUndoTimer = -1;
+    }
+    this.swipeUndoMessages = [];
+    this.swipeUndoDeadline = 0;
+    this.undoSnackBarCount = 0;
+    this.undoSnackBarVisible = false;
+    if (animated) {
+      this.dismissSwipeUndoSnackBar();
+    } else {
+      this.hideSwipeUndoSnackBarImmediately();
+    }
+  }
+
+  /** 撤销条入场：先透明挂载，再在下一帧用弹簧曲线展开。 */
+  private presentSwipeUndoSnackBar(): void {
+    if (this.undoSnackBarExitTimer >= 0) {
+      clearTimeout(this.undoSnackBarExitTimer);
+      this.undoSnackBarExitTimer = -1;
+    }
+    if (!this.undoSnackBarMounted) {
+      this.undoSnackBarShown = false;
+      this.undoSnackBarMounted = true;
+      if (this.undoSnackBarEnterTimer >= 0) {
+        clearTimeout(this.undoSnackBarEnterTimer);
+      }
+      this.undoSnackBarEnterTimer = setTimeout(() => {
+        this.undoSnackBarEnterTimer = -1;
+        if (this.undoSnackBarMounted) {
+          this.animateSwipeUndoSnackBarIn();
         }
-        if (searchSurface && searchSeq === this.searchSeq) {
-          this.searchResults = this.searchResults.filter((message: NotifyMessage) => notifyIdentity(message) !== identity);
-        }
-      }
-      await this.finishManualDeletion(outcome, uiCtx, request, updatedSingleSnapshot);
-      if (deleted) {
-        hilog.info(DOMAIN, TAG, 'single_delete_local_update=%{public}s list_update_ms=%{public}d',
-          String(updatedSingleSnapshot), Date.now() - refreshStarted);
-      }
-      // 同一消息被重新打开也属于新的详情，不能被旧删除请求关闭。
-      if (deleted && closeDetailOnSuccess &&
-        request.detailVisible && this.showDetail && request.detailGeneration === this.detailPresentationGeneration &&
-        request.contextGeneration === this.contextActionGeneration && this.holdingHandViewMounted &&
-        request.viewAll === this.viewAll && (request.viewAll ||
-          request.serverId === (ServerManager.getInstance().getCurrentServer()?.id ?? '')) &&
-        this.indexPageVisible && this.homeTabIndex === 0 && this.selectedMessage !== null &&
-        notifyIdentity(this.selectedMessage) === identity) {
-        this.showDetail = false;
-      }
+      }, 16);
+      return;
+    }
+    if (!this.undoSnackBarShown) {
+      this.animateSwipeUndoSnackBarIn();
+    }
+  }
+
+  /** 弹簧展开：缩放、位移和透明度同时收束，带轻微回弹。 */
+  private animateSwipeUndoSnackBarIn(): void {
+    this.getUIContext().animateTo({
+      duration: 520,
+      curve: curves.springCurve(0.9, 1, 300, 22)
+    }, () => {
+      this.undoSnackBarShown = true;
     });
+  }
+
+  /** 退场也保留回弹；动画结束后才真正卸载节点。 */
+  private dismissSwipeUndoSnackBar(): void {
+    if (!this.undoSnackBarMounted || !this.undoSnackBarShown) {
+      return;
+    }
+    if (this.undoSnackBarExitTimer >= 0) {
+      clearTimeout(this.undoSnackBarExitTimer);
+    }
+    this.getUIContext().animateTo({
+      duration: 360,
+      curve: curves.springCurve(0.9, 1, 320, 24)
+    }, () => {
+      this.undoSnackBarShown = false;
+    });
+    this.undoSnackBarExitTimer = setTimeout(() => {
+      this.undoSnackBarExitTimer = -1;
+      if (!this.undoSnackBarShown) {
+        this.undoSnackBarMounted = false;
+      }
+    }, 380);
+  }
+
+  /** 离页或切换来源时立即卸载，不等待退场动画。 */
+  private hideSwipeUndoSnackBarImmediately(): void {
+    if (this.undoSnackBarEnterTimer >= 0) {
+      clearTimeout(this.undoSnackBarEnterTimer);
+      this.undoSnackBarEnterTimer = -1;
+    }
+    if (this.undoSnackBarExitTimer >= 0) {
+      clearTimeout(this.undoSnackBarExitTimer);
+      this.undoSnackBarExitTimer = -1;
+    }
+    this.undoSnackBarShown = false;
+    this.undoSnackBarMounted = false;
+  }
+
+  /** 撤销写回失败时只在原 5 秒窗口内重排，不覆盖撤销期间产生的更新批次。 */
+  private requeueFailedSwipeUndo(messages: NotifyMessage[], batchDeadline: number): void {
+    if (messages.length === 0 || !swipeUndoBatchActive(batchDeadline, Date.now())) {
+      return;
+    }
+    if (this.undoSnackBarVisible && this.swipeUndoDeadline !== batchDeadline) {
+      return;
+    }
+    if (!this.undoSnackBarVisible) {
+      this.swipeUndoDeadline = batchDeadline;
+      this.scheduleSwipeUndoTimer();
+    }
+    for (let i: number = 0; i < messages.length; i++) {
+      const identity: string = notifyIdentity(messages[i]);
+      this.swipeUndoMessages = this.swipeUndoMessages.filter((item: NotifyMessage) =>
+        notifyIdentity(item) !== identity);
+      this.swipeUndoMessages.push(messages[i]);
+    }
+    this.undoSnackBarCount = this.swipeUndoMessages.length;
+    this.undoSnackBarVisible = this.undoSnackBarCount > 0;
+    if (this.undoSnackBarVisible) {
+      this.presentSwipeUndoSnackBar();
+    }
+  }
+
+  /** 离开页面或切换服务器时同时作废在途撤销，旧写回不得刷新新界面。 */
+  private cancelSwipeUndo(): void {
+    this.swipeUndoRestoreToken++;
+    this.swipeUndoRestoring = false;
+    this.clearSwipeUndoBatch(false);
+  }
+
+  /** 按设备分组写回本机缓存；单设备事务失败时只保留该组消息供重试。 */
+  private async restoreSwipeUndoMessages(items: NotifyMessage[]): Promise<SwipeUndoRestoreResult> {
+    const result: SwipeUndoRestoreResult = { failed: [], restored: 0, skipped: 0 };
+    const byDevice: Map<string, NotifyMessage[]> = new Map<string, NotifyMessage[]>();
+    for (let i: number = 0; i < items.length; i++) {
+      const message: NotifyMessage = items[i];
+      if (!message.deviceKey) {
+        result.skipped++;
+        continue;
+      }
+      const list: NotifyMessage[] = byDevice.get(message.deviceKey) ?? [];
+      list.push(message);
+      byDevice.set(message.deviceKey, list);
+    }
+    const keys: string[] = Array.from(byDevice.keys());
+    for (let i: number = 0; i < keys.length; i++) {
+      const batch: NotifyMessage[] = byDevice.get(keys[i]) ?? [];
+      const written = await MessageCacheStore.restoreMessagesIfAbsent(keys[i], batch);
+      if (!written.ok) {
+        result.failed.push(...batch);
+      } else {
+        result.restored += written.restored;
+        result.skipped += written.skipped;
+      }
+    }
+    return result;
+  }
+
+  /** 撤销只恢复本机缓存；失败项只在原窗口内重试，已完成项不重复写回。 */
+  private async undoSwipeDeletes(): Promise<void> {
+    if (this.swipeUndoRestoring || this.swipeUndoMessages.length === 0) {
+      return;
+    }
+    if (!swipeUndoBatchActive(this.swipeUndoDeadline, Date.now())) {
+      this.clearSwipeUndoBatch();
+      return;
+    }
+    const items: NotifyMessage[] = this.swipeUndoMessages.slice();
+    const batchDeadline: number = this.swipeUndoDeadline;
+    this.swipeUndoRestoring = true;
+    const restoreToken: number = ++this.swipeUndoRestoreToken;
+    // 立即关闭旧批次，撤销期间的新删除进入独立批次，避免两批身份互相覆盖。
+    this.clearSwipeUndoBatch();
+    try {
+      const restored: SwipeUndoRestoreResult = await this.restoreSwipeUndoMessages(items);
+      if (restoreToken !== this.swipeUndoRestoreToken) {
+        return;
+      }
+      if (restored.failed.length > 0) {
+        showToast(this.getUIContext(), $r('app.string.notify_undo_failed'));
+        this.requeueFailedSwipeUndo(restored.failed, batchDeadline);
+      } else if (restored.skipped > 0) {
+        showToast(this.getUIContext(), $r('app.string.notify_undo_failed'));
+      }
+      if (restored.restored > 0 && this.holdingHandViewMounted && this.indexPageVisible &&
+        this.homeTabIndex === 0) {
+        await this.refreshVisibleAfterSyncPage(-1);
+      }
+    } finally {
+      if (restoreToken === this.swipeUndoRestoreToken) {
+        this.swipeUndoRestoring = false;
+      }
+    }
   }
 
   private confirmDeleteGroup(section: NotifySection): void {
