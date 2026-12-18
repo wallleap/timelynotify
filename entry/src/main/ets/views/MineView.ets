@@ -23,8 +23,8 @@ import { DonationSection } from '../components/minesections/DonationSection';
 import { SettingArrow } from '../components/settings/SettingArrow';
 import showToast from '../components/showToast';
 
-// 捐赠功能总开关：IAP 联运协议签署、服务激活前保持 false，避免审核因「接入 IAP 但无结算条件」被拒。
-const DONATION_ENABLED: boolean = false;
+// 捐赠功能总开关：关闭后不检测 IAP 环境也不渲染入口；开启后在支持 IAP 的环境才展示捐赠板块。
+const DONATION_ENABLED: boolean = true;
 
 // 系统通知权限读取状态；本地订阅开关不参与判断。
 enum NotificationPermissionStatus {
