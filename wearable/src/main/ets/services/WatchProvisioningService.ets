@@ -8,6 +8,10 @@ import {
   WATCH_PACKET_PROVISION_CHUNK,
   WATCH_PACKET_PROVISION_END,
   WATCH_PACKET_PROVISION_START,
+  WATCH_DEFAULT_REGISTRATION_ATTEMPTING,
+  WATCH_DEFAULT_REGISTRATION_FAILED,
+  WATCH_DEFAULT_REGISTRATION_PENDING,
+  WATCH_DEFAULT_REGISTRATION_REGISTERED,
   watchHash
 } from './WatchSyncProtocol';
 
@@ -51,6 +55,27 @@ export class WatchProvisioningService {
     }
   }
 
+  /** 复制当前配置骨架；手机来源数组沿用引用，便于推送服务识别中途替换。 */
+  private static copyCurrent(current: WatchProvisioning): WatchProvisioning {
+    const next: WatchProvisioning = new WatchProvisioning();
+    next.version = current.version;
+    next.entries = current.entries;
+    next.disabled = current.disabled;
+    next.defaultRegistrationState = current.defaultRegistrationState;
+    next.defaultEntry = current.defaultEntry;
+    return next;
+  }
+
+  /** 原子保存后再切换内存配置并通知订阅者，写盘失败时保持原状态。 */
+  private static commit(next: WatchProvisioning): boolean {
+    if (!WatchProvisionStore.save(next)) {
+      return false;
+    }
+    WatchProvisioningService.current = next;
+    WatchProvisioningService.publish();
+    return true;
+  }
+
   /** 返回当前完整配置；调用方不得修改返回对象。 */
   static getCurrent(): WatchProvisioning {
     return WatchProvisioningService.current;
@@ -64,7 +89,74 @@ export class WatchProvisioningService {
         return entries[index].sourceName;
       }
     }
+    const defaultEntry: WatchProvisionEntry | null = WatchProvisioningService.current.defaultEntry;
+    if (defaultEntry !== null && defaultEntry.sourceId() === sourceId &&
+      defaultEntry.sourceName.length > 0) {
+      return defaultEntry.sourceName;
+    }
     return '';
+  }
+
+  /** 返回默认服务器注册成功后可供用户复制的推送地址；尚未注册时为空串。 */
+  static defaultLink(): string {
+    const entry: WatchProvisionEntry | null = WatchProvisioningService.current.defaultEntry;
+    if (entry === null || entry.baseURL.length === 0 || entry.deviceKey.length === 0) {
+      return '';
+    }
+    return `${entry.baseURL}/${entry.deviceKey}`;
+  }
+
+  /** 持久化首次自动注册尝试；失败或崩溃后只有用户主动重试才能再次发起。 */
+  static beginDefaultRegistration(allowRetry: boolean = false): boolean {
+    const current: WatchProvisioning = WatchProvisioningService.current;
+    if (current.defaultEntry !== null ||
+      current.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_REGISTERED) {
+      return false;
+    }
+    const retryable: boolean = current.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_FAILED ||
+      current.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_ATTEMPTING;
+    if (current.defaultRegistrationState !== WATCH_DEFAULT_REGISTRATION_PENDING &&
+      !(allowRetry && retryable)) {
+      return false;
+    }
+    const next: WatchProvisioning = WatchProvisioningService.copyCurrent(current);
+    next.defaultRegistrationState = WATCH_DEFAULT_REGISTRATION_ATTEMPTING;
+    return WatchProvisioningService.commit(next);
+  }
+
+  /** 记录首次自动注册失败，后续普通启动不得静默创建新的 device_key。 */
+  static markDefaultRegistrationFailed(): boolean {
+    const current: WatchProvisioning = WatchProvisioningService.current;
+    if (current.defaultRegistrationState !== WATCH_DEFAULT_REGISTRATION_ATTEMPTING) {
+      return false;
+    }
+    const next: WatchProvisioning = WatchProvisioningService.copyCurrent(current);
+    next.defaultRegistrationState = WATCH_DEFAULT_REGISTRATION_FAILED;
+    return WatchProvisioningService.commit(next);
+  }
+
+  /** 校验并保存默认服务器返回的 device_key，同时生成稳定的默认推送入口。 */
+  static completeDefaultRegistration(baseURL: string, deviceKey: string, sourceName: string): boolean {
+    const current: WatchProvisioning = WatchProvisioningService.current;
+    if (current.defaultRegistrationState !== WATCH_DEFAULT_REGISTRATION_ATTEMPTING) {
+      return false;
+    }
+    let normalizedURL: string = baseURL.trim();
+    while (normalizedURL.endsWith('/')) {
+      normalizedURL = normalizedURL.slice(0, -1);
+    }
+    const raw: Record<string, Object> = {};
+    raw['baseURL'] = normalizedURL;
+    raw['deviceKey'] = deviceKey.trim();
+    raw['sourceName'] = sourceName;
+    const entry: WatchProvisionEntry | null = WatchProvisionEntry.fromRaw(raw);
+    if (entry === null || entry.deviceKey.length === 0) {
+      return false;
+    }
+    const next: WatchProvisioning = WatchProvisioningService.copyCurrent(current);
+    next.defaultEntry = entry;
+    next.defaultRegistrationState = WATCH_DEFAULT_REGISTRATION_REGISTERED;
+    return WatchProvisioningService.commit(next);
   }
 
   /** 接收手机发来的配置分包；只有完整校验通过后才原子替换旧配置。 */
@@ -135,6 +227,10 @@ export class WatchProvisioningService {
       if (provisioning === null || provisioning.entries.length !== packet.count) {
         return;
       }
+      // 手机只管理自己的来源；手表的一次性默认注册状态与入口必须原样保留。
+      provisioning.defaultRegistrationState =
+        WatchProvisioningService.current.defaultRegistrationState;
+      provisioning.defaultEntry = WatchProvisioningService.current.defaultEntry;
       if (!WatchProvisionStore.save(provisioning)) {
         return;
       }
@@ -147,15 +243,22 @@ export class WatchProvisioningService {
 
   /** 手机关闭手表同步时先持久化 disabled，待全部解绑成功后再清除配置。 */
   static disable(): boolean {
-    const next: WatchProvisioning = new WatchProvisioning();
+    const next: WatchProvisioning =
+      WatchProvisioningService.copyCurrent(WatchProvisioningService.current);
     next.disabled = true;
-    next.entries = WatchProvisioningService.current.entries;
-    if (!WatchProvisionStore.save(next)) {
-      return false;
+    return WatchProvisioningService.commit(next);
+  }
+
+  /** 手机管理的来源全部解绑后仅移除这些来源，保留手表自己的默认注册入口。 */
+  static clearPhoneEntries(): boolean {
+    const current: WatchProvisioning = WatchProvisioningService.current;
+    if (current.entries.length === 0 && !current.disabled) {
+      return true;
     }
-    WatchProvisioningService.current = next;
-    WatchProvisioningService.publish();
-    return true;
+    const next: WatchProvisioning = WatchProvisioningService.copyCurrent(current);
+    next.entries = [];
+    next.disabled = false;
+    return WatchProvisioningService.commit(next);
   }
 
   /** 服务端解绑完成后删除本机凭证；后续不会继续独立接收推送。 */

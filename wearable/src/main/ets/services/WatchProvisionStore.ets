@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { WatchCacheCipher } from './WatchCacheCipher';
-import { WatchProvisioning } from './WatchSyncProtocol';
+import { WatchProvisioning, WATCH_DEFAULT_REGISTRATION_SKIPPED } from './WatchSyncProtocol';
 
 const CIPHER_ALIAS: string = 'timelynotify.watch.provision.v1';
 const FILE_PREFIX: string = 'TN-CFG-1:';
@@ -51,7 +51,10 @@ export class WatchProvisionStore {
     if (WatchProvisionStore.filesDir.length === 0) {
       return false;
     }
-    if (provisioning.entries.length === 0 && !provisioning.disabled) {
+    // 旧版已跳过自注册的空配置继续按清除处理；一次性注册状态和默认入口仍须加密保存。
+    if (provisioning.entries.length === 0 && !provisioning.disabled &&
+      provisioning.defaultEntry === null &&
+      provisioning.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_SKIPPED) {
       WatchProvisionStore.clear();
       return true;
     }

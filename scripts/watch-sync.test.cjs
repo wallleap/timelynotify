@@ -80,10 +80,24 @@ test('手机与手表协议源码完全一致，信封和快照往返保留数�
     baseURL: ' https://notify.example.invalid/ ', deviceKey: 'device-key', sourceName: '  CI  通知 '
   });
   provision.entries.push(p.WatchProvisionEntry.fromRaw(entry));
+  provision.defaultEntry = p.WatchProvisionEntry.fromRaw(entry);
+  provision.defaultRegistrationState = p.WATCH_DEFAULT_REGISTRATION_REGISTERED;
   const restoredProvision = p.WatchProvisioning.fromRaw(JSON.parse(JSON.stringify(provision)));
   assert.equal(restoredProvision.entries[0].baseURL, 'https://notify.example.invalid');
   assert.equal(restoredProvision.entries[0].sourceName, 'CI 通知');
   assert.equal(restoredProvision.entries[0].sourceId(), 'src-10f8e1b1a4627a7c');
+  assert.equal(restoredProvision.defaultRegistrationState, p.WATCH_DEFAULT_REGISTRATION_REGISTERED);
+  assert.equal(restoredProvision.defaultEntry.deviceKey, 'device-key');
+  const legacy = p.WatchProvisioning.fromRaw({ version: 1, entries: [{
+    baseURL: 'https://notify.example.invalid', deviceKey: 'legacy-key'
+  }] });
+  assert.equal(legacy.defaultRegistrationState, p.WATCH_DEFAULT_REGISTRATION_SKIPPED);
+  assert.equal(p.WatchProvisioning.fromRaw({ version: 1, entries: [] }).defaultRegistrationState,
+    p.WATCH_DEFAULT_REGISTRATION_SKIPPED);
+  assert.equal(p.WatchProvisioning.fromRaw({ version: 1, entries: [],
+    defaultRegistrationState: 'unknown' }), null);
+  assert.equal(p.WatchProvisioning.fromRaw({ version: 1, entries: [],
+    defaultRegistrationState: p.WATCH_DEFAULT_REGISTRATION_REGISTERED }), null);
   assert.equal(p.WatchProvisioning.fromRaw({ version: 1, entries: [{ baseURL: 'file:///x', deviceKey: 'k' }] }), null);
   assert.equal(p.WatchProvisionEntry.fromRaw({ baseURL: 'https://x.invalid', deviceKey: '' }), null);
 });
@@ -373,6 +387,75 @@ test('手表完整校验推送配置后才原子替换，缺包、冲突包和�
   assert.equal(service.getCurrent().entries[0].sourceName, 'CI 手表');
 });
 
+test('手表首次自注册独立于手机来源，状态加密保存且失败后仅主动重试', () => {
+  const fixture = cacheFixture();
+  const { p } = fixture;
+  const makeService = () => evaluate(
+    path.join(root, 'wearable/src/main/ets/services/WatchProvisioningService.ets'), {
+      '@kit.AbilityKit': { common: {} },
+      './WatchProvisionStore': { WatchProvisionStore: fixture.provisionStore },
+      './WatchSyncProtocol': p
+    }).WatchProvisioningService;
+  const service = makeService();
+  service.initialize({ filesDir: '/watch' });
+  assert.equal(service.getCurrent().defaultRegistrationState, p.WATCH_DEFAULT_REGISTRATION_PENDING);
+  assert.equal(service.defaultLink(), '');
+  assert.equal(service.beginDefaultRegistration(false), true);
+  assert.equal(service.getCurrent().defaultRegistrationState, p.WATCH_DEFAULT_REGISTRATION_ATTEMPTING);
+  assert.equal(service.beginDefaultRegistration(false), false);
+  assert.equal(service.completeDefaultRegistration(
+    'https://timelynotify.oicode.cn/', 'auto-key', 'TimelyNotify'), true);
+  assert.equal(service.getCurrent().defaultRegistrationState, p.WATCH_DEFAULT_REGISTRATION_REGISTERED);
+  assert.equal(service.defaultLink(), 'https://timelynotify.oicode.cn/auto-key');
+  assert.equal(service.sourceName(p.watchSourceId('auto-key')), 'TimelyNotify');
+  const stored = fixture.files.get('/watch/watch_provisioning.json');
+  assert.match(stored, /^TN-CFG-1:/);
+  assert.doesNotMatch(stored, /auto-key|timelynotify\.oicode\.cn|TimelyNotify/);
+
+  // 手机后续下发的来源只替换 entries，不能覆盖手表自己的默认入口。
+  const phone = new p.WatchProvisioning();
+  const phoneEntry = new p.WatchProvisionEntry();
+  Object.assign(phoneEntry, {
+    baseURL: 'https://phone.example.invalid', deviceKey: 'phone-key', sourceName: '手机来源'
+  });
+  phone.entries = [phoneEntry];
+  const payload = JSON.stringify(phone);
+  const send = packet => service.onPacket(p.decodeWatchPacket(p.encodeWatchPacket({ v: 1, ...packet })));
+  send({ kind: 'provision-start', id: 'phone-update', total: 1, count: 1 });
+  send({ kind: 'provision-chunk', id: 'phone-update', index: 0, total: 1, data: payload });
+  send({ kind: 'provision-end', id: 'phone-update', total: 1, count: 1, sha: p.watchHash(payload) });
+  assert.equal(service.getCurrent().entries.length, 1);
+  assert.equal(service.getCurrent().defaultEntry.deviceKey, 'auto-key');
+  assert.equal(service.disable(), true);
+  assert.equal(service.clearPhoneEntries(), true);
+  assert.equal(service.getCurrent().entries.length, 0);
+  assert.equal(service.getCurrent().disabled, false);
+  assert.equal(service.defaultLink(), 'https://timelynotify.oicode.cn/auto-key');
+
+  const restarted = makeService();
+  restarted.initialize({ filesDir: '/watch' });
+  assert.equal(restarted.getCurrent().defaultEntry.deviceKey, 'auto-key');
+  assert.equal(restarted.defaultLink(), 'https://timelynotify.oicode.cn/auto-key');
+
+  // 自动尝试一旦失败，普通初始化不会再次发起；显式重试可把状态改回 attempting。
+  const failedFixture = cacheFixture();
+  const failedService = evaluate(
+    path.join(root, 'wearable/src/main/ets/services/WatchProvisioningService.ets'), {
+      '@kit.AbilityKit': { common: {} },
+      './WatchProvisionStore': { WatchProvisionStore: failedFixture.provisionStore },
+      './WatchSyncProtocol': failedFixture.p
+    }).WatchProvisioningService;
+  failedService.initialize({ filesDir: '/watch' });
+  assert.equal(failedService.beginDefaultRegistration(false), true);
+  assert.equal(failedService.markDefaultRegistrationFailed(), true);
+  assert.equal(failedService.getCurrent().defaultRegistrationState,
+    failedFixture.p.WATCH_DEFAULT_REGISTRATION_FAILED);
+  assert.equal(failedService.beginDefaultRegistration(false), false);
+  assert.equal(failedService.beginDefaultRegistration(true), true);
+  assert.equal(failedService.getCurrent().defaultRegistrationState,
+    failedFixture.p.WATCH_DEFAULT_REGISTRATION_ATTEMPTING);
+});
+
 test('手表先按手机原始条数校验快照，再过滤传输期间到期的通知', () => {
   const p = evaluate(protocolPath('wearable'), protocolMocks);
   const service = evaluate(path.join(root, 'wearable/src/main/ets/services/WatchSyncService.ets'), {
@@ -541,16 +624,28 @@ test('手机先下发独立推送配置，仅包含地址、共享 Key 和来源
 
 function watchPushFixture(entryCount, options = {}) {
   const protocol = evaluate(protocolPath('wearable'), protocolMocks);
+  const watchConfig = evaluate(path.join(root, 'wearable/src/main/ets/config/WatchApiConfig.ets')).WatchApiConfig;
   const state = {
     token: options.token || 'watch-push-token',
     tokenError: options.tokenError || null,
     notificationEnabled: options.notificationEnabled !== false,
+    generatedDeviceKey: options.generatedDeviceKey || 'generated-device-key',
+    rejectDefaultRegistration: options.rejectDefaultRegistration === true,
     failDeviceKey: '',
     rejectDeviceKey: '',
     rejectAll: false,
     requests: [],
-    http(body) {
-      return { responseCode: 200, result: JSON.stringify({ code: body && body._code ? body._code : 200 }) };
+    http(url, method, body) {
+      if (method === 'POST' && body && body.device_key === undefined) {
+        return {
+          responseCode: 200,
+          result: JSON.stringify({
+            code: 200,
+            data: { device_key: state.generatedDeviceKey, platform: 'wearable' }
+          })
+        };
+      }
+      return { responseCode: 200, result: JSON.stringify({ code: 200 }) };
     }
   };
   const push = {
@@ -590,14 +685,17 @@ function watchPushFixture(entryCount, options = {}) {
       return {
         async request(url, requestOptions) {
           const body = requestOptions.extraData ? JSON.parse(requestOptions.extraData) : null;
+          const deviceKey = body && typeof body.device_key === 'string' ? body.device_key : '';
+          const defaultRegister = requestOptions.method === 'POST' && deviceKey.length === 0;
           state.requests.push({ url, method: requestOptions.method, body, headers: requestOptions.header });
-          if (state.rejectAll || (state.rejectDeviceKey && body.device_key === state.rejectDeviceKey)) {
+          if (state.rejectAll || (defaultRegister && state.rejectDefaultRegistration) ||
+            (state.rejectDeviceKey && deviceKey === state.rejectDeviceKey)) {
             throw { code: 901 };
           }
-          if (state.failDeviceKey && body.device_key === state.failDeviceKey) {
+          if (state.failDeviceKey && deviceKey === state.failDeviceKey) {
             return { responseCode: 200, result: JSON.stringify({ code: 404 }) };
           }
-          return state.http(body);
+          return state.http(url, requestOptions.method, body);
         },
         destroy() {}
       };
@@ -612,6 +710,19 @@ function watchPushFixture(entryCount, options = {}) {
     });
     current.entries.push(entry);
   }
+  current.defaultRegistrationState = options.defaultState ||
+    (entryCount > 0 ? protocol.WATCH_DEFAULT_REGISTRATION_SKIPPED :
+      protocol.WATCH_DEFAULT_REGISTRATION_PENDING);
+  if (options.registeredDefaultKey) {
+    const defaultEntry = new protocol.WatchProvisionEntry();
+    Object.assign(defaultEntry, {
+      baseURL: watchConfig.DEFAULT_BASE_URL,
+      deviceKey: options.registeredDefaultKey,
+      sourceName: watchConfig.DEFAULT_SOURCE_NAME
+    });
+    current.defaultEntry = defaultEntry;
+    current.defaultRegistrationState = protocol.WATCH_DEFAULT_REGISTRATION_REGISTERED;
+  }
   const provisioningService = {
     current,
     listener: null,
@@ -621,6 +732,51 @@ function watchPushFixture(entryCount, options = {}) {
     },
     getCurrent() {
       return this.current;
+    },
+    beginDefaultRegistration(allowRetry) {
+      if (this.current.defaultEntry !== null ||
+        this.current.defaultRegistrationState === protocol.WATCH_DEFAULT_REGISTRATION_REGISTERED) {
+        return false;
+      }
+      const state = this.current.defaultRegistrationState;
+      const retryable = state === protocol.WATCH_DEFAULT_REGISTRATION_FAILED ||
+        state === protocol.WATCH_DEFAULT_REGISTRATION_ATTEMPTING;
+      if (state !== protocol.WATCH_DEFAULT_REGISTRATION_PENDING && !(allowRetry && retryable)) {
+        return false;
+      }
+      this.current.defaultRegistrationState = protocol.WATCH_DEFAULT_REGISTRATION_ATTEMPTING;
+      if (this.listener) this.listener();
+      return true;
+    },
+    markDefaultRegistrationFailed() {
+      if (this.current.defaultRegistrationState !== protocol.WATCH_DEFAULT_REGISTRATION_ATTEMPTING) {
+        return false;
+      }
+      this.current.defaultRegistrationState = protocol.WATCH_DEFAULT_REGISTRATION_FAILED;
+      if (this.listener) this.listener();
+      return true;
+    },
+    completeDefaultRegistration(baseURL, deviceKey, sourceName) {
+      if (this.current.defaultRegistrationState !== protocol.WATCH_DEFAULT_REGISTRATION_ATTEMPTING) {
+        return false;
+      }
+      const entry = new protocol.WatchProvisionEntry();
+      Object.assign(entry, { baseURL, deviceKey, sourceName });
+      this.current.defaultEntry = entry;
+      this.current.defaultRegistrationState = protocol.WATCH_DEFAULT_REGISTRATION_REGISTERED;
+      if (this.listener) this.listener();
+      return true;
+    },
+    defaultLink() {
+      return this.current.defaultEntry === null ? '' :
+        `${this.current.defaultEntry.baseURL}/${this.current.defaultEntry.deviceKey}`;
+    },
+    clearPhoneEntries() {
+      this.clearCalls++;
+      this.current.entries = [];
+      this.current.disabled = false;
+      if (this.listener) this.listener();
+      return true;
     },
     clear() {
       this.clearCalls++;
@@ -636,12 +792,15 @@ function watchPushFixture(entryCount, options = {}) {
     '@kit.NotificationKit': { notificationManager: notification },
     '@kit.PerformanceAnalysisKit': { hilog: { info() {}, warn() {}, error() {} } },
     '@kit.PushKit': { pushService: push },
+    '../config/WatchApiConfig': { WatchApiConfig: watchConfig },
     './WatchSyncProtocol': protocol,
     './WatchProvisioningService': { WatchProvisioningService: provisioningService }
   });
   const changes = { count: 0 };
   exported.WatchPushService.initialize({}, abilityContext, () => { changes.count++; });
-  return { exported, service: exported.WatchPushService, state, push, notification, provisioningService, changes };
+  return {
+    exported, service: exported.WatchPushService, state, push, notification, provisioningService, changes, protocol
+  };
 }
 
 test('手表获取自己的 Push Token，绑定全部来源并在 Token 更新后重绑', async () => {
@@ -672,6 +831,96 @@ test('手表获取自己的 Push Token，绑定全部来源并在 Token 更新�
   assert.equal(state.requests.length, 4);
   assert.deepEqual(state.requests.slice(2).map(item => item.body.device_token),
     ['watch-push-token-2', 'watch-push-token-2']);
+});
+
+test('手表首次启动自动注册默认服务器，仅生成一次 device_key 并重绑同一入口', async () => {
+  const fixture = watchPushFixture(0);
+  const { exported, service, state, push, provisioningService } = fixture;
+  assert.equal(service.getStatus().defaultLinkAvailable, false);
+  assert.equal(service.getDefaultLink(), '');
+  await service.start();
+  assert.equal(state.requests.length, 1);
+  const first = state.requests[0];
+  assert.equal(first.url, 'https://timelynotify.oicode.cn/register');
+  assert.equal(first.method, 'POST');
+  assert.equal(first.body.device_token, 'watch-push-token');
+  assert.equal(first.body.platform, 'wearable');
+  assert.deepEqual(Object.keys(first.body).sort(), ['device_token', 'platform']);
+  assert.equal(service.getStatus().state, exported.WatchPushState.ACTIVE);
+  assert.equal(service.getStatus().registeredCount, 1);
+  assert.equal(service.getStatus().totalCount, 1);
+  assert.equal(service.getStatus().defaultLinkAvailable, true);
+  assert.equal(service.getDefaultLink(), 'https://timelynotify.oicode.cn/generated-device-key');
+  assert.equal(provisioningService.current.defaultRegistrationState,
+    fixture.protocol.WATCH_DEFAULT_REGISTRATION_REGISTERED);
+
+  // 后续前台校准和 Token 更新只重绑已保存的 device_key，不再请求服务端生成新设备。
+  await service.start();
+  assert.equal(state.requests.length, 2);
+  assert.equal(state.requests[1].body.device_key, 'generated-device-key');
+  assert.deepEqual(Object.keys(state.requests[1].body).sort(), ['device_key', 'device_token', 'platform']);
+  state.token = 'watch-push-token-2';
+  push.fireToken('watch-push-token-2');
+  await service.start();
+  assert.equal(state.requests.length, 3);
+  assert.equal(state.requests[2].body.device_key, 'generated-device-key');
+  assert.equal(state.requests[2].body.device_token, 'watch-push-token-2');
+});
+
+test('手表默认自动注册失败后不静默重复请求，主动刷新可重试', async () => {
+  const fixture = watchPushFixture(0, { rejectDefaultRegistration: true });
+  const { exported, service, state, provisioningService } = fixture;
+  await service.start();
+  assert.equal(state.requests.length, 1);
+  assert.equal(service.getStatus().state, exported.WatchPushState.NETWORK_ERROR);
+  assert.equal(service.getStatus().totalCount, 1);
+  assert.equal(service.getStatus().registeredCount, 0);
+  assert.equal(service.getStatus().defaultLinkAvailable, false);
+  assert.equal(service.getStatus().errorCode, 901);
+  assert.equal(provisioningService.current.defaultRegistrationState,
+    fixture.protocol.WATCH_DEFAULT_REGISTRATION_FAILED);
+
+  await service.start();
+  assert.equal(state.requests.length, 1);
+  await service.start(true);
+  assert.equal(state.requests.length, 2);
+  state.rejectDefaultRegistration = false;
+  await service.start(true);
+  assert.equal(state.requests.length, 3);
+  assert.equal(service.getStatus().state, exported.WatchPushState.ACTIVE);
+  assert.equal(service.getStatus().defaultLinkAvailable, true);
+  assert.equal(service.getDefaultLink(), 'https://timelynotify.oicode.cn/generated-device-key');
+});
+
+test('手机关闭手表同步只解绑手机来源，保留手表自己的默认注册', async () => {
+  const fixture = watchPushFixture(1, { registeredDefaultKey: 'watch-auto-key' });
+  fixture.provisioningService.current.disabled = true;
+  await fixture.service.start();
+  assert.equal(fixture.provisioningService.clearCalls, 1);
+  assert.equal(fixture.provisioningService.current.entries.length, 0);
+  assert.equal(fixture.provisioningService.current.disabled, false);
+  assert.equal(fixture.provisioningService.current.defaultEntry.deviceKey, 'watch-auto-key');
+  assert.equal(fixture.state.requests.some(item =>
+    item.method === 'POST' && item.url === 'https://timelynotify.oicode.cn/register' &&
+    item.body.device_key === 'watch-auto-key'), true);
+  assert.equal(fixture.state.requests.some(item =>
+    item.method === 'DELETE' && item.url === 'https://notify.example.invalid/register' &&
+    item.body.device_key === 'key-0'), true);
+  assert.equal(fixture.service.getStatus().state, fixture.exported.WatchPushState.ACTIVE);
+  assert.equal(fixture.service.getStatus().totalCount, 1);
+  assert.equal(fixture.service.getStatus().registeredCount, 1);
+  assert.equal(fixture.service.getDefaultLink(), 'https://timelynotify.oicode.cn/watch-auto-key');
+
+  // 来源数组已为空但残留禁用标记时，也要在解绑成功后复位，避免反复进入禁用分支。
+  const emptyFixture = watchPushFixture(0, { registeredDefaultKey: 'watch-auto-key' });
+  emptyFixture.provisioningService.current.disabled = true;
+  await emptyFixture.service.start();
+  assert.equal(emptyFixture.provisioningService.clearCalls, 1);
+  assert.equal(emptyFixture.provisioningService.current.disabled, false);
+  assert.equal(emptyFixture.provisioningService.current.entries.length, 0);
+  assert.equal(emptyFixture.service.getStatus().state, emptyFixture.exported.WatchPushState.ACTIVE);
+  assert.equal(emptyFixture.service.getStatus().totalCount, 1);
+  assert.equal(emptyFixture.service.getStatus().registeredCount, 1);
 });
 
 test('手表推送绑定区分部分失败、网络失败和 Token 不可用', async () => {
@@ -1033,6 +1282,7 @@ test('手表刷新箭头按压回弹并旋转提示，快速失败保留反馈�
   let timerId = 0;
   let refreshCalls = 0;
   let pushRefreshCalls = 0;
+  const pushRetryArgs = [];
   const WatchPushState = {
     UNCONFIGURED: 0, DISABLED: 1, STARTING: 2, REGISTERING: 3, ACTIVE: 4, PARTIAL: 5,
     TOKEN_UNAVAILABLE: 6, NETWORK_ERROR: 7
@@ -1044,7 +1294,11 @@ test('手表刷新箭头按压回弹并旋转提示，快速失败保留反馈�
     WatchSyncService: { refresh() { refreshCalls++; return Promise.resolve(); }, setListener() {} },
     WatchPushService: {
       getStatus: () => ({ state: WatchPushState.UNCONFIGURED, totalCount: 0, notificationEnabled: true }),
-      start() { pushRefreshCalls++; return Promise.resolve(); }
+      start(retryDefaultRegistration = false) {
+        pushRefreshCalls++;
+        pushRetryArgs.push(retryDefaultRegistration);
+        return Promise.resolve();
+      }
     },
     setTimeout(handler, delay) { const id = ++timerId; timers.set(id, { handler, delay }); return id; },
     clearTimeout(id) { timers.delete(id); }
@@ -1065,6 +1319,7 @@ test('手表刷新箭头按压回弹并旋转提示，快速失败保留反馈�
   view.triggerManualRefresh();
   assert.equal(refreshCalls, 1);
   assert.equal(pushRefreshCalls, 1);
+  assert.deepEqual(pushRetryArgs, [true]);
   assert.equal(view.refreshFeedback, true);
   assert.equal(view.refreshSpinning, true);
   assert.equal(view.refreshAngle, 360);
@@ -1077,6 +1332,7 @@ test('手表刷新箭头按压回弹并旋转提示，快速失败保留反馈�
   assert.equal(timers.size, 1);
   assert.equal(refreshCalls, 2);
   assert.equal(pushRefreshCalls, 2);
+  assert.deepEqual(pushRetryArgs, [true, true]);
   const fired = [...timers.entries()][0];
   timers.delete(fired[0]);
   fired[1].handler();
@@ -1134,6 +1390,7 @@ test('手表首页优先显示权限和独立推送状态，手机离线不掩�
   assert.equal(view.statusColor(), 'app.color.watch_danger');
   view.pushState = WatchPushState.NETWORK_ERROR;
   assert.equal(view.statusText(), 'app.string.watch_push_bind_failed');
+  assert.equal(view.emptyDescription(), 'app.string.watch_empty_default_waiting');
   view.pushState = WatchPushState.DISABLED;
   assert.equal(view.statusText(), 'app.string.watch_push_disabled');
   view.pushTotal = 0;
@@ -1159,6 +1416,154 @@ test('手表首页优先显示权限和独立推送状态，手机离线不掩�
   view.openDetailById('while-detail-open');
   assert.equal(pushes, 1);
   assert.equal(replacements, 1);
+});
+
+test('手表独立推送连续重试三次后提示改用手机，成功绑定后清除提示', () => {
+  const file = path.join(root, 'wearable/src/main/ets/pages/Index.ets');
+  const source = fs.readFileSync(file, 'utf8').split('  @Builder')[0]
+    .replace(/^import .*$/gm, '').replace(/@Entry|@Component|@State/g, '')
+    .replace('struct WatchIndex', 'export class WatchIndex') + '}';
+  const WatchSyncState = { NO_DEVICE: 0, SYNCING: 1, READY: 2, OFFLINE: 3, UNAVAILABLE: 4, ERROR: 5 };
+  const WatchPushState = {
+    UNCONFIGURED: 0, DISABLED: 1, STARTING: 2, REGISTERING: 3, ACTIVE: 4, PARTIAL: 5,
+    TOKEN_UNAVAILABLE: 6, NETWORK_ERROR: 7
+  };
+  const timers = new Map();
+  let timerId = 0;
+  let refreshCalls = 0;
+  let pushRefreshCalls = 0;
+  let pushState = WatchPushState.TOKEN_UNAVAILABLE;
+  let pushPermission = true;
+  const context = {
+    exports: {}, Scroller: class {}, WatchSnapshot: class {}, WatchSyncState, WatchPushState,
+    Curve: { EaseOut: 0, Linear: 1 }, Color: { Transparent: 0 },
+    WatchNavigation: { setListener() {} },
+    curves: { springMotion: () => 'spring' },
+    WatchSyncService: {
+      refresh() { refreshCalls++; return Promise.resolve(); },
+      getSnapshot: () => ({ messages: [], generatedAt: 0 }),
+      getState: () => WatchSyncState.OFFLINE,
+      setListener() {}
+    },
+    WatchPushService: {
+      getStatus: () => ({
+        state: pushState, totalCount: 1, notificationEnabled: pushPermission, defaultLinkAvailable: false
+      }),
+      start(retryDefaultRegistration = false) {
+        pushRefreshCalls++;
+        assert.equal(retryDefaultRegistration, true);
+        return Promise.resolve();
+      }
+    },
+    $r: (key, ...args) => args.length > 0 ? `${key}:${args[0]}` : key,
+    setTimeout(handler, delay) { const id = ++timerId; timers.set(id, { handler, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); }
+  };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+  } }).outputText, context);
+  const view = new context.exports.WatchIndex();
+  view.mounted = true;
+  view.getUIContext = () => ({ animateTo(_options, run) { run(); } });
+  view.syncFromService();
+  assert.equal(view.statusText(), 'app.string.watch_push_unavailable');
+  assert.equal(view.emptyDescription(), 'app.string.watch_empty_default_waiting');
+  view.triggerManualRefresh();
+  assert.equal(view.pushRetryCount, 1);
+  assert.equal(view.pushPhoneHintVisible, false);
+  view.triggerManualRefresh();
+  assert.equal(view.pushRetryCount, 2);
+  assert.equal(view.pushPhoneHintVisible, false);
+  view.refreshFeedback = false;
+  assert.equal(view.statusText(), 'app.string.watch_push_unavailable');
+  view.triggerManualRefresh();
+  assert.equal(view.pushRetryCount, 3);
+  assert.equal(view.pushPhoneHintVisible, true);
+  assert.equal(refreshCalls, 3);
+  assert.equal(pushRefreshCalls, 3);
+  view.refreshFeedback = false;
+  assert.equal(view.statusText(), 'app.string.watch_push_use_phone');
+  assert.equal(view.emptyDescription(), 'app.string.watch_empty_use_phone');
+  pushState = WatchPushState.NETWORK_ERROR;
+  view.syncFromService();
+  assert.equal(view.statusText(), 'app.string.watch_push_use_phone');
+  assert.equal(view.emptyDescription(), 'app.string.watch_empty_use_phone');
+
+  // 成功绑定或后续部分成功后清除计数，后续故障重新累计三次。
+  pushState = WatchPushState.ACTIVE;
+  view.syncFromService();
+  assert.equal(view.pushRetryCount, 0);
+  assert.equal(view.pushPhoneHintVisible, false);
+  assert.equal(view.statusText(), 'app.string.watch_push_active');
+  assert.equal(view.emptyDescription(), 'app.string.watch_empty_active_desc');
+  pushState = WatchPushState.TOKEN_UNAVAILABLE;
+  pushPermission = false;
+  view.syncFromService();
+  view.triggerManualRefresh();
+  assert.equal(view.pushRetryCount, 0);
+  assert.equal(view.pushPhoneHintVisible, false);
+  view.refreshFeedback = false;
+  assert.equal(view.statusText(), 'app.string.watch_notification_disabled');
+});
+
+test('手表来源面板复制默认链接并给出成功或失败反馈', async () => {
+  const file = path.join(root, 'wearable/src/main/ets/pages/Index.ets');
+  const source = fs.readFileSync(file, 'utf8').split('  @Builder')[0]
+    .replace(/^import .*$/gm, '').replace(/@Entry|@Component|@State/g, '')
+    .replace('struct WatchIndex', 'export class WatchIndex') + '}';
+  const timers = new Map();
+  let timerId = 0;
+  let clipboardSuccess = true;
+  let copied = '';
+  const WatchSyncState = { NO_DEVICE: 0, SYNCING: 1, READY: 2, OFFLINE: 3, UNAVAILABLE: 4, ERROR: 5 };
+  const WatchPushState = {
+    UNCONFIGURED: 0, DISABLED: 1, STARTING: 2, REGISTERING: 3, ACTIVE: 4, PARTIAL: 5,
+    TOKEN_UNAVAILABLE: 6, NETWORK_ERROR: 7
+  };
+  const context = {
+    exports: {}, Scroller: class {}, WatchSnapshot: class {}, WatchSyncState, WatchPushState,
+    WatchNavigation: { setListener() {} },
+    WatchSyncService: {},
+    WatchPushService: {
+      getDefaultLink: () => 'https://timelynotify.oicode.cn/auto-key'
+    },
+    WatchClipboardService: {
+      async copyText(text) {
+        copied = text;
+        return clipboardSuccess;
+      }
+    },
+    curves: { springMotion: () => 'spring' },
+    $r: (key, ...args) => args.length > 0 ? `${key}:${args[0]}` : key,
+    setTimeout(handler, delay) { const id = ++timerId; timers.set(id, { handler, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); }
+  };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS
+  } }).outputText, context);
+  const view = new context.exports.WatchIndex();
+  view.mounted = true;
+  view.defaultLinkAvailable = false;
+  assert.equal(view.copyLinkText(), 'app.string.watch_link_unavailable');
+  view.defaultLinkAvailable = true;
+  assert.equal(view.copyLinkText(), 'app.string.watch_copy_default_link');
+  await view.copyDefaultLink();
+  assert.equal(copied, 'https://timelynotify.oicode.cn/auto-key');
+  assert.equal(view.copyFeedback, 1);
+  assert.equal(view.copyLinkText(), 'app.string.watch_link_copied');
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 1600);
+  const fired = [...timers.entries()][0];
+  timers.delete(fired[0]);
+  fired[1].handler();
+  assert.equal(view.copyFeedback, 0);
+  clipboardSuccess = false;
+  await view.copyDefaultLink();
+  assert.equal(view.copyFeedback, 2);
+  assert.equal(view.copyLinkText(), 'app.string.watch_copy_link_failed');
+  view.resetCopyFeedback();
+  assert.equal(view.copyFeedback, 0);
+  assert.equal(timers.size, 0);
 });
 
 test('手表推送导航保留冷启动目标并在前台直接交付详情', () => {

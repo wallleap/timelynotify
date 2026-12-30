@@ -37,6 +37,16 @@ export const WATCH_PACKET_PROVISION_END: string = 'provision-end';
 export const WATCH_MAX_PROVISIONS: number = 32;
 /** 单个来源名称允许保留的最大字符数。 */
 export const WATCH_MAX_SOURCE_NAME: number = 80;
+/** 手表首次安装后尚未尝试默认服务器自动注册。 */
+export const WATCH_DEFAULT_REGISTRATION_PENDING: string = 'pending';
+/** 已持久化一次自动注册尝试，进程中断后不再静默创建新设备。 */
+export const WATCH_DEFAULT_REGISTRATION_ATTEMPTING: string = 'attempting';
+/** 默认服务器已经返回并保存 device_key。 */
+export const WATCH_DEFAULT_REGISTRATION_REGISTERED: string = 'registered';
+/** 首次自动注册失败，等待用户点击刷新或重试。 */
+export const WATCH_DEFAULT_REGISTRATION_FAILED: string = 'failed';
+/** 旧版本已有配置，升级后不自动创建新的默认设备。 */
+export const WATCH_DEFAULT_REGISTRATION_SKIPPED: string = 'skipped';
 
 /** 手表展示所需的通知快照；不包含任何服务器鉴权信息。 */
 export class WatchMessage {
@@ -147,6 +157,10 @@ export class WatchProvisioning {
   entries: WatchProvisionEntry[] = [];
   /** 手机关闭手表同步后置为 true；手表成功解绑并清理前不会重新注册。 */
   disabled: boolean = false;
+  /** 默认服务器的一次性自注册状态；与手机下发来源相互独立。 */
+  defaultRegistrationState: string = WATCH_DEFAULT_REGISTRATION_PENDING;
+  /** 手表直接向默认服务器注册后保存的入口，仅存于手表本机加密配置。 */
+  defaultEntry: WatchProvisionEntry | null = null;
 
   /** 从完整配置 JSON 恢复；重复地址和 Key 仅保留首条。 */
   static fromRaw(raw: Record<string, Object>): WatchProvisioning | null {
@@ -177,7 +191,46 @@ export class WatchProvisioning {
       seen[key] = true;
       provisioning.entries.push(entry);
     }
+    const stateValue: Object | undefined = raw['defaultRegistrationState'];
+    if (stateValue === undefined) {
+      // 旧版配置缺少该字段时一律视为已完成初始化，避免升级后静默注册新设备。
+      provisioning.defaultRegistrationState = WATCH_DEFAULT_REGISTRATION_SKIPPED;
+    } else {
+      if (typeof stateValue !== 'string' || !WatchProvisioning.validRegistrationState(stateValue)) {
+        return null;
+      }
+      provisioning.defaultRegistrationState = stateValue as string;
+    }
+    const defaultValue: Object | undefined = raw['defaultEntry'];
+    if (defaultValue !== undefined && defaultValue !== null) {
+      if (typeof defaultValue !== 'object') {
+        return null;
+      }
+      const defaultEntry: WatchProvisionEntry | null =
+        WatchProvisionEntry.fromRaw(defaultValue as Record<string, Object>);
+      if (defaultEntry === null) {
+        return null;
+      }
+      provisioning.defaultEntry = defaultEntry;
+    }
+    if (provisioning.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_REGISTERED &&
+      provisioning.defaultEntry === null) {
+      return null;
+    }
+    if (provisioning.defaultEntry !== null &&
+      provisioning.defaultRegistrationState !== WATCH_DEFAULT_REGISTRATION_REGISTERED) {
+      return null;
+    }
     return provisioning;
+  }
+
+  /** 只接受已知默认注册状态，避免损坏或被替换的配置进入运行态。 */
+  private static validRegistrationState(value: string): boolean {
+    return value === WATCH_DEFAULT_REGISTRATION_PENDING ||
+      value === WATCH_DEFAULT_REGISTRATION_ATTEMPTING ||
+      value === WATCH_DEFAULT_REGISTRATION_REGISTERED ||
+      value === WATCH_DEFAULT_REGISTRATION_FAILED ||
+      value === WATCH_DEFAULT_REGISTRATION_SKIPPED;
   }
 }
 

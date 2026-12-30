@@ -1,5 +1,6 @@
 import { ArcList, ArcListItem, ArcScrollBar, curves, display, LengthMetrics } from '@kit.ArkUI';
 import { WatchMessage, WatchSnapshot } from '../services/WatchSyncProtocol';
+import { WatchClipboardService } from '../services/WatchClipboardService';
 import { WatchNavigation } from '../services/WatchNavigation';
 import { WatchPushService, WatchPushState } from '../services/WatchPushService';
 import { WatchSyncService, WatchSyncState } from '../services/WatchSyncService';
@@ -23,6 +24,12 @@ class WatchDetailParams extends Object {
 // 即使刷新立即失败，也保留足够长的可见反馈，避免状态切换快于一帧而看似无响应。
 const WATCH_REFRESH_FEEDBACK_MS: number = 900;
 const WATCH_REFRESH_SPIN_MS: number = 760;
+const WATCH_COPY_FEEDBACK_MS: number = 1600;
+const WATCH_COPY_NONE: number = 0;
+const WATCH_COPY_SUCCESS: number = 1;
+const WATCH_COPY_FAILED: number = 2;
+// 独立推送连续手动重试仍未成功时，转为提示改用手机查看通知。
+const WATCH_PUSH_PHONE_HINT_RETRIES: number = 3;
 
 /** 手表通知首页：首页与来源列表的标题栏随滚动方向弹性收放，清除确认保持固定。 */
 @Entry
@@ -33,6 +40,10 @@ struct WatchIndex {
   @State pushState: WatchPushState = WatchPushState.UNCONFIGURED;
   @State pushTotal: number = 0;
   @State pushPermission: boolean = true;
+  @State defaultLinkAvailable: boolean = false;
+  // 独立推送失败达到重试上限后显示手机查看提示。
+  @State pushPhoneHintVisible: boolean = false;
+  @State copyFeedback: number = WATCH_COPY_NONE;
   @State selectedSourceId: string = '';
   @State pickerVisible: boolean = false;
   @State clearConfirmVisible: boolean = false;
@@ -49,7 +60,10 @@ struct WatchIndex {
   private actionScroller: Scroller = new Scroller();
   private refreshSpinning: boolean = false;
   private refreshFeedbackTimer: number = -1;
+  private copyFeedbackTimer: number = -1;
   private tickTimer: number = -1;
+  // 当前失败周期内已手动重试独立推送的次数。
+  private pushRetryCount: number = 0;
   private mounted: boolean = false;
   private visible: boolean = false;
 
@@ -70,6 +84,7 @@ struct WatchIndex {
     this.mounted = false;
     this.visible = false;
     this.clearRefreshFeedbackTimer();
+    this.resetCopyFeedback();
     this.refreshFeedback = false;
     this.stopTimer();
     WatchSyncService.setListener(null);
@@ -97,6 +112,7 @@ struct WatchIndex {
   onPageHide(): void {
     this.visible = false;
     this.clearRefreshFeedbackTimer();
+    this.resetCopyFeedback();
     this.refreshFeedback = false;
     this.refreshPressed = false;
     this.stopTimer();
@@ -106,11 +122,13 @@ struct WatchIndex {
   onBackPress(): boolean {
     if (this.clearConfirmVisible) {
       this.clearConfirmVisible = false;
+      this.resetCopyFeedback();
       this.resetHeader();
       return true;
     }
     if (this.pickerVisible) {
       this.pickerVisible = false;
+      this.resetCopyFeedback();
       this.resetHeader();
       return true;
     }
@@ -143,6 +161,12 @@ struct WatchIndex {
     this.pushState = pushStatus.state;
     this.pushTotal = pushStatus.totalCount;
     this.pushPermission = pushStatus.notificationEnabled;
+    this.defaultLinkAvailable = pushStatus.defaultLinkAvailable === true;
+    if (pushStatus.state === WatchPushState.ACTIVE || pushStatus.state === WatchPushState.PARTIAL ||
+      pushStatus.state === WatchPushState.DISABLED || pushStatus.state === WatchPushState.UNCONFIGURED ||
+      pushStatus.totalCount === 0) {
+      this.resetPushPhoneHint();
+    }
     if (this.selectedSourceId.length > 0) {
       const sources: WatchSourceChoice[] = this.sources();
       let exists: boolean = false;
@@ -166,6 +190,30 @@ struct WatchIndex {
       this.resetHeader();
     }
     this.syncRefreshMotion();
+  }
+
+  /** 绑定成功或不再需要独立推送时，清除手动重试计数与手机提示。 */
+  private resetPushPhoneHint(): void {
+    this.pushRetryCount = 0;
+    this.pushPhoneHintVisible = false;
+  }
+
+  /** 独立推送处于失败或绑定中时，手动刷新才计入重试次数。 */
+  private countsAsPushRetry(): boolean {
+    if (this.pushTotal <= 0 || !this.pushPermission) {
+      return false;
+    }
+    return this.pushState === WatchPushState.TOKEN_UNAVAILABLE ||
+      this.pushState === WatchPushState.NETWORK_ERROR ||
+      this.pushState === WatchPushState.STARTING ||
+      this.pushState === WatchPushState.REGISTERING;
+  }
+
+  /** 达到重试上限且仍处于失败态时，用手机查看提示替代普通重试引导。 */
+  private shouldSuggestPhone(): boolean {
+    return this.pushPhoneHintVisible && this.pushTotal > 0 && this.pushPermission &&
+      (this.pushState === WatchPushState.TOKEN_UNAVAILABLE ||
+        this.pushState === WatchPushState.NETWORK_ERROR);
   }
 
   private messages(): WatchMessage[] {
@@ -217,6 +265,9 @@ struct WatchIndex {
     if (this.pushTotal > 0) {
       if (!this.pushPermission) {
         return $r('app.string.watch_notification_disabled');
+      }
+      if (this.shouldSuggestPhone()) {
+        return $r('app.string.watch_push_use_phone');
       }
       switch (this.pushState) {
         case WatchPushState.ACTIVE:
@@ -279,8 +330,16 @@ struct WatchIndex {
   }
 
   private emptyDescription(): Resource {
-    return this.pushTotal > 0 && this.pushState === WatchPushState.ACTIVE
-      ? $r('app.string.watch_empty_active_desc') : $r('app.string.watch_empty_desc');
+    if (this.pushTotal > 0 && this.pushState === WatchPushState.ACTIVE) {
+      return $r('app.string.watch_empty_active_desc');
+    }
+    if (this.shouldSuggestPhone()) {
+      return $r('app.string.watch_empty_use_phone');
+    }
+    if (this.pushTotal > 0) {
+      return $r('app.string.watch_empty_default_waiting');
+    }
+    return $r('app.string.watch_empty_desc');
   }
 
   private openDetailById(messageId: string): void {
@@ -312,6 +371,7 @@ struct WatchIndex {
 
   private chooseSource(id: string): void {
     this.resetHeader();
+    this.resetCopyFeedback();
     this.selectedSourceId = id;
     this.pickerVisible = false;
     this.listScroller.scrollTo({ xOffset: 0, yOffset: 0 });
@@ -369,6 +429,12 @@ struct WatchIndex {
 
   /** 手动刷新立即给出按压与进度反馈；快速失败仍展示最短反馈窗口，结果随后由同步状态接管。 */
   private triggerManualRefresh(): void {
+    if (this.countsAsPushRetry() && this.pushRetryCount < WATCH_PUSH_PHONE_HINT_RETRIES) {
+      this.pushRetryCount++;
+      if (this.pushRetryCount >= WATCH_PUSH_PHONE_HINT_RETRIES) {
+        this.pushPhoneHintVisible = true;
+      }
+    }
     this.resetHeader();
     this.refreshFeedback = true;
     this.clearRefreshFeedbackTimer();
@@ -379,7 +445,65 @@ struct WatchIndex {
     }, WATCH_REFRESH_FEEDBACK_MS);
     this.syncRefreshMotion();
     WatchSyncService.refresh().catch(() => undefined);
-    WatchPushService.start().catch(() => undefined);
+    WatchPushService.start(true).catch(() => undefined);
+  }
+
+  /** 默认服务器已经返回 device_key 时写入系统剪贴板，并用当前页内文案反馈结果。 */
+  private async copyDefaultLink(): Promise<void> {
+    const link: string = WatchPushService.getDefaultLink();
+    if (link.length === 0) {
+      this.defaultLinkAvailable = false;
+      this.showCopyFeedback(false);
+      return;
+    }
+    const copied: boolean = await WatchClipboardService.copyText(link);
+    if (this.mounted) {
+      this.showCopyFeedback(copied);
+    }
+  }
+
+  /** 复制结果定时回退，避免离开来源面板后仍残留成功或失败提示。 */
+  private showCopyFeedback(success: boolean): void {
+    this.clearCopyFeedbackTimer();
+    this.copyFeedback = success ? WATCH_COPY_SUCCESS : WATCH_COPY_FAILED;
+    this.copyFeedbackTimer = setTimeout((): void => {
+      this.copyFeedbackTimer = -1;
+      if (this.mounted) {
+        this.copyFeedback = WATCH_COPY_NONE;
+      }
+    }, WATCH_COPY_FEEDBACK_MS);
+  }
+
+  private clearCopyFeedbackTimer(): void {
+    if (this.copyFeedbackTimer >= 0) {
+      clearTimeout(this.copyFeedbackTimer);
+      this.copyFeedbackTimer = -1;
+    }
+  }
+
+  private resetCopyFeedback(): void {
+    this.clearCopyFeedbackTimer();
+    this.copyFeedback = WATCH_COPY_NONE;
+  }
+
+  /** 来源面板只提示默认链接状态，不把包含 device_key 的地址直接显示在圆屏上。 */
+  private copyLinkText(): Resource {
+    if (this.copyFeedback === WATCH_COPY_SUCCESS) {
+      return $r('app.string.watch_link_copied');
+    }
+    if (this.copyFeedback === WATCH_COPY_FAILED) {
+      return $r('app.string.watch_copy_link_failed');
+    }
+    return this.defaultLinkAvailable ? $r('app.string.watch_copy_default_link') :
+      $r('app.string.watch_link_unavailable');
+  }
+
+  private copyLinkColor(): Resource {
+    if (this.copyFeedback === WATCH_COPY_FAILED) {
+      return $r('app.color.watch_danger');
+    }
+    return this.defaultLinkAvailable ? $r('app.color.watch_accent') :
+      $r('app.color.watch_text_tertiary');
   }
 
   private clearRefreshFeedbackTimer(): void {
@@ -444,6 +568,7 @@ struct WatchIndex {
       .layoutWeight(1)
       .onClick(() => {
         this.pickerVisible = true;
+        this.resetCopyFeedback();
         this.resetHeader();
       });
       Image($r('app.media.ic_refresh'))
@@ -664,9 +789,41 @@ struct WatchIndex {
       if (danger) {
         this.clearConfirmVisible = true;
         this.pickerVisible = false;
+        this.resetCopyFeedback();
         this.resetHeader();
       } else {
         this.chooseSource(id);
+      }
+    });
+  }
+
+  @Builder
+  copyDefaultLinkOption() {
+    Row({ space: 8 }) {
+      Image($r('app.media.copy'))
+        .width(16)
+        .height(16)
+        .fillColor(this.copyLinkColor())
+        .draggable(false);
+      Text(this.copyLinkText())
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.copyLinkColor())
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1);
+    }
+    .width(this.isRound ? '80%' : '100%')
+    .constraintSize({ minHeight: 44 })
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .backgroundColor($r('app.color.watch_surface'))
+    .borderRadius(14)
+    .opacity(this.defaultLinkAvailable ? 1 : 0.64)
+    .enabled(this.defaultLinkAvailable)
+    .accessibilityText(this.copyLinkText())
+    .onClick(() => {
+      if (this.defaultLinkAvailable) {
+        this.copyDefaultLink().catch(() => undefined);
       }
     });
   }
@@ -683,6 +840,7 @@ struct WatchIndex {
         .accessibilityText($r('app.string.watch_back'))
         .onClick(() => {
           this.pickerVisible = false;
+          this.resetCopyFeedback();
           this.resetHeader();
         });
       Text($r('app.string.watch_sources'))
@@ -716,6 +874,9 @@ struct WatchIndex {
         }
       }, (source: WatchSourceChoice) => source.id);
       ArcListItem() {
+        this.copyDefaultLinkOption();
+      }
+      ArcListItem() {
         this.sourceOption('__clear__', $r('app.string.watch_clear_cache'), true);
       }
     }
@@ -743,6 +904,9 @@ struct WatchIndex {
           this.sourceOption(source.id, source.name);
         }
       }, (source: WatchSourceChoice) => source.id);
+      ListItem() {
+        this.copyDefaultLinkOption();
+      }
       ListItem() {
         this.sourceOption('__clear__', $r('app.string.watch_clear_cache'), true);
       }

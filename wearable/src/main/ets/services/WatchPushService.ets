@@ -4,7 +4,14 @@ import { http } from '@kit.NetworkKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { pushService } from '@kit.PushKit';
-import { WatchProvisionEntry, WatchProvisioning } from './WatchSyncProtocol';
+import { WatchApiConfig } from '../config/WatchApiConfig';
+import {
+  WatchProvisionEntry,
+  WatchProvisioning,
+  WATCH_DEFAULT_REGISTRATION_ATTEMPTING,
+  WATCH_DEFAULT_REGISTRATION_FAILED,
+  WATCH_DEFAULT_REGISTRATION_PENDING
+} from './WatchSyncProtocol';
 import { WatchProvisioningService } from './WatchProvisioningService';
 
 const TAG: string = 'WatchPush';
@@ -29,13 +36,20 @@ export class WatchPushStatus {
   totalCount: number = 0;
   notificationEnabled: boolean = true;
   tokenAvailable: boolean = false;
+  /** 默认服务器已生成可复制的 device_key 时置为 true，界面不展示原始地址。 */
+  defaultLinkAvailable: boolean = false;
   errorCode: number = 0;
 }
 
 class PushRegisterRequest extends Object {
   device_key: string = '';
   device_token: string = '';
-  platform: string = 'wearable';
+  platform: string = WatchApiConfig.PLATFORM_WEARABLE;
+}
+
+class DefaultPushRegisterRequest extends Object {
+  device_token: string = '';
+  platform: string = WatchApiConfig.PLATFORM_WEARABLE;
 }
 
 class PushUnregisterRequest extends Object {
@@ -51,6 +65,14 @@ class PushEnvelope extends Object {
 class PushHttpResult {
   ok: boolean = false;
   statusCode: number = 0;
+  errorCode: number = 0;
+  /** 仅在内存中解析注册响应，不写日志。 */
+  responseText: string = '';
+}
+
+class DefaultRegistrationResult extends Object {
+  ok: boolean = false;
+  deviceKey: string = '';
   errorCode: number = 0;
 }
 
@@ -70,6 +92,10 @@ export class WatchPushService {
   private static pending: boolean = false;
   private static draining: Promise<void> | null = null;
   private static initialized: boolean = false;
+  /** 下一次排队的校准是否来自用户主动点击刷新。 */
+  private static retryDefaultRegistration: boolean = false;
+  /** 服务自身保存注册状态时抑制重复排队，手机配置变化仍会正常触发校准。 */
+  private static internalProvisioningWrite: boolean = false;
 
   /** Ability 创建阶段初始化 Token 监听与配置变化订阅。 */
   static initialize(ability: UIAbility, context: common.UIAbilityContext, listener: PushStatusListener): void {
@@ -77,7 +103,9 @@ export class WatchPushService {
     WatchPushService.context = context;
     WatchPushService.listener = listener;
     WatchProvisioningService.setListener((): void => {
-      WatchPushService.scheduleRerun();
+      if (!WatchPushService.internalProvisioningWrite) {
+        WatchPushService.scheduleRerun();
+      }
     });
     const callback: (token: string) => void = (token: string): void => {
       WatchPushService.onTokenUpdate(token);
@@ -107,11 +135,18 @@ export class WatchPushService {
     WatchPushService.context = null;
     WatchPushService.listener = null;
     WatchPushService.initialized = false;
+    WatchPushService.retryDefaultRegistration = false;
+    WatchPushService.internalProvisioningWrite = false;
   }
 
   /** 返回可渲染状态；页面只读取，不直接修改。 */
   static getStatus(): WatchPushStatus {
     return WatchPushService.status;
+  }
+
+  /** 返回默认服务器注册后生成的推送链接；未注册时为空串，调用方不得记录该值。 */
+  static getDefaultLink(): string {
+    return WatchProvisioningService.defaultLink();
   }
 
   private static publish(): void {
@@ -122,18 +157,44 @@ export class WatchPushService {
 
   private static refreshStatusFromProvisioning(): void {
     const config: WatchProvisioning = WatchProvisioningService.getCurrent();
-    WatchPushService.status.totalCount = config.entries.length;
-    if (config.disabled) {
+    const defaultIncluded: boolean = WatchPushService.defaultIncluded(config);
+    const total: number = (config.disabled ? 0 : config.entries.length) + (defaultIncluded ? 1 : 0);
+    WatchPushService.status.defaultLinkAvailable = config.defaultEntry !== null;
+    WatchPushService.status.registeredCount = 0;
+    WatchPushService.status.totalCount = total;
+    if (total > 0) {
+      WatchPushService.status.state = WatchPushState.STARTING;
+    } else if (config.disabled && config.entries.length > 0) {
       WatchPushService.status.state = WatchPushState.DISABLED;
-    } else if (config.entries.length === 0) {
+      WatchPushService.status.totalCount = config.entries.length;
+    } else {
       WatchPushService.status.state = WatchPushState.UNCONFIGURED;
-      WatchPushService.status.registeredCount = 0;
     }
     WatchPushService.publish();
   }
 
+  /** 判断默认服务器注册是否需要继续处理；旧版已有配置的跳过状态不计入。 */
+  private static defaultIncluded(config: WatchProvisioning): boolean {
+    if (config.defaultEntry !== null) {
+      return true;
+    }
+    const state: string = config.defaultRegistrationState;
+    return state === WATCH_DEFAULT_REGISTRATION_PENDING ||
+      state === WATCH_DEFAULT_REGISTRATION_ATTEMPTING ||
+      state === WATCH_DEFAULT_REGISTRATION_FAILED;
+  }
+
+  /** 仅比较手机管理部分，避免服务自身保存默认注册状态时误判为外部替换。 */
+  private static phoneConfigChanged(original: WatchProvisioning,
+    current: WatchProvisioning): boolean {
+    return original.entries !== current.entries || original.disabled !== current.disabled;
+  }
+
   /** 应用回到前台时获取 Token、检查通知权限，并幂等重绑所有配置来源。 */
-  static start(): Promise<void> {
+  static start(retryDefaultRegistration: boolean = false): Promise<void> {
+    if (retryDefaultRegistration) {
+      WatchPushService.retryDefaultRegistration = true;
+    }
     if (WatchPushService.draining !== null) {
       return WatchPushService.draining;
     }
@@ -152,77 +213,194 @@ export class WatchPushService {
     try {
       while (WatchPushService.pending) {
         WatchPushService.pending = false;
-        await WatchPushService.reconcile();
+        const retryDefaultRegistration: boolean = WatchPushService.retryDefaultRegistration;
+        WatchPushService.retryDefaultRegistration = false;
+        await WatchPushService.reconcile(retryDefaultRegistration);
       }
     } finally {
       WatchPushService.draining = null;
     }
   }
 
-  private static async reconcile(): Promise<void> {
-    const config: WatchProvisioning = WatchProvisioningService.getCurrent();
-    WatchPushService.status.totalCount = config.entries.length;
-    if (config.disabled) {
-      WatchPushService.status.state = WatchPushState.DISABLED;
+  private static async reconcile(forceDefaultRetry: boolean): Promise<void> {
+    const original: WatchProvisioning = WatchProvisioningService.getCurrent();
+    const hasDefaultEntry: boolean = original.defaultEntry !== null;
+    const defaultIncluded: boolean = WatchPushService.defaultIncluded(original);
+    const requestDefault: boolean = !hasDefaultEntry &&
+      (original.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_PENDING ||
+        (forceDefaultRetry &&
+          (original.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_FAILED ||
+            original.defaultRegistrationState === WATCH_DEFAULT_REGISTRATION_ATTEMPTING)));
+    const activePhoneCount: number = original.disabled ? 0 : original.entries.length;
+    const expectedTotal: number = activePhoneCount + (defaultIncluded ? 1 : 0);
+    const needToken: boolean = activePhoneCount > 0 || requestDefault || hasDefaultEntry;
+    const hasDisabledWork: boolean = original.disabled && original.entries.length > 0;
+    WatchPushService.status.defaultLinkAvailable = hasDefaultEntry;
+    WatchPushService.status.errorCode = 0;
+    WatchPushService.status.totalCount = expectedTotal;
+    if (!needToken && !hasDisabledWork) {
       WatchPushService.status.registeredCount = 0;
+      if (defaultIncluded) {
+        WatchPushService.status.state = WatchPushState.NETWORK_ERROR;
+        WatchPushService.status.totalCount = 1;
+      } else if (original.disabled) {
+        WatchPushService.status.state = WatchPushState.DISABLED;
+      } else {
+        WatchPushService.status.state = WatchPushState.UNCONFIGURED;
+      }
       WatchPushService.publish();
-      if (config.entries.length === 0) {
-        WatchProvisioningService.clear();
+      return;
+    }
+    let token: string = '';
+    if (needToken) {
+      WatchPushService.status.state = WatchPushState.STARTING;
+      WatchPushService.publish();
+      await WatchPushService.refreshPermission();
+      token = await WatchPushService.ensureToken();
+      if (token.length === 0) {
+        WatchPushService.status.state = WatchPushState.TOKEN_UNAVAILABLE;
+        WatchPushService.status.tokenAvailable = false;
+        WatchPushService.status.registeredCount = 0;
+        WatchPushService.status.totalCount = expectedTotal;
+        WatchPushService.publish();
         return;
       }
+      WatchPushService.status.tokenAvailable = true;
+      WatchPushService.status.errorCode = 0;
+      WatchPushService.status.state = WatchPushState.REGISTERING;
+      WatchPushService.publish();
+    }
+
+    let defaultRegistered: number = 0;
+    let phoneRegistered: number = 0;
+    let lastError: number = 0;
+    let autoRegisteredThisRound: boolean = false;
+    if (requestDefault) {
+      let begun: boolean = false;
+      WatchPushService.internalProvisioningWrite = true;
+      try {
+        begun = WatchProvisioningService.beginDefaultRegistration(forceDefaultRetry);
+      } finally {
+        WatchPushService.internalProvisioningWrite = false;
+      }
+      if (begun) {
+        const registration: DefaultRegistrationResult = await WatchPushService.registerDefault(token);
+        if (registration.ok) {
+          let saved: boolean = false;
+          WatchPushService.internalProvisioningWrite = true;
+          try {
+            saved = WatchProvisioningService.completeDefaultRegistration(
+              WatchApiConfig.DEFAULT_BASE_URL, registration.deviceKey,
+              WatchApiConfig.DEFAULT_SOURCE_NAME);
+          } finally {
+            WatchPushService.internalProvisioningWrite = false;
+          }
+          if (saved) {
+            defaultRegistered = 1;
+            autoRegisteredThisRound = true;
+          } else {
+            lastError = -1;
+            WatchPushService.markDefaultRegistrationFailed();
+          }
+        } else {
+          lastError = registration.errorCode;
+          WatchPushService.markDefaultRegistrationFailed();
+        }
+      } else {
+        lastError = -1;
+      }
+    }
+
+    let config: WatchProvisioning = WatchProvisioningService.getCurrent();
+    if (WatchPushService.phoneConfigChanged(original, config)) {
+      WatchPushService.pending = true;
+      return;
+    }
+    if (config.defaultEntry !== null && !autoRegisteredThisRound) {
+      const result: PushHttpResult = await WatchPushService.register(config.defaultEntry, token);
+      if (result.ok) {
+        defaultRegistered = 1;
+      } else {
+        lastError = result.errorCode > 0 ? result.errorCode : result.statusCode;
+      }
+    }
+
+    config = WatchProvisioningService.getCurrent();
+    if (WatchPushService.phoneConfigChanged(original, config)) {
+      WatchPushService.pending = true;
+      return;
+    }
+    let clearedPhoneEntries: boolean = false;
+    if (!config.disabled) {
+      for (let index: number = 0; index < config.entries.length; index++) {
+        const result: PushHttpResult =
+          await WatchPushService.register(config.entries[index], token);
+        if (result.ok) {
+          phoneRegistered++;
+        } else {
+          lastError = result.errorCode > 0 ? result.errorCode : result.statusCode;
+        }
+      }
+    } else {
       let allRemoved: boolean = true;
       for (let index: number = 0; index < config.entries.length; index++) {
         const result: PushHttpResult = await WatchPushService.unregister(config.entries[index]);
         if (!result.ok) {
           allRemoved = false;
+          lastError = result.errorCode > 0 ? result.errorCode : result.statusCode;
         }
       }
-      if (allRemoved && WatchProvisioningService.getCurrent() === config) {
-        WatchProvisioningService.clear();
+      config = WatchProvisioningService.getCurrent();
+      if (WatchPushService.phoneConfigChanged(original, config)) {
+        WatchPushService.pending = true;
+        return;
       }
-      return;
-    }
-    if (config.entries.length === 0) {
-      WatchPushService.status.state = WatchPushState.UNCONFIGURED;
-      WatchPushService.status.registeredCount = 0;
-      WatchPushService.status.tokenAvailable = false;
-      WatchPushService.publish();
-      return;
-    }
-    WatchPushService.status.state = WatchPushState.STARTING;
-    WatchPushService.publish();
-    await WatchPushService.refreshPermission();
-    const token: string = await WatchPushService.ensureToken();
-    if (token.length === 0) {
-      WatchPushService.status.state = WatchPushState.TOKEN_UNAVAILABLE;
-      WatchPushService.status.tokenAvailable = false;
-      WatchPushService.status.registeredCount = 0;
-      WatchPushService.publish();
-      return;
-    }
-    WatchPushService.status.tokenAvailable = true;
-    WatchPushService.status.errorCode = 0;
-    WatchPushService.status.state = WatchPushState.REGISTERING;
-    WatchPushService.publish();
-    let registered: number = 0;
-    let lastError: number = 0;
-    for (let index: number = 0; index < config.entries.length; index++) {
-      const entry: WatchProvisionEntry = config.entries[index];
-      const result: PushHttpResult = await WatchPushService.register(entry, token);
-      if (result.ok) {
-        registered++;
-      } else {
-        lastError = result.errorCode > 0 ? result.errorCode : result.statusCode;
+      // 解绑完成后只要仍处于禁用标记就复位，来源为空时也不能残留旧状态。
+      if (allRemoved && config.disabled) {
+        WatchPushService.internalProvisioningWrite = true;
+        try {
+          clearedPhoneEntries = WatchProvisioningService.clearPhoneEntries();
+        } finally {
+          WatchPushService.internalProvisioningWrite = false;
+        }
+        if (!clearedPhoneEntries) {
+          lastError = -1;
+        }
       }
     }
-    // 配置在请求期间被替换时，以新一轮校准结果为准。
-    if (WatchProvisioningService.getCurrent() !== config) {
+
+    const finalConfig: WatchProvisioning = WatchProvisioningService.getCurrent();
+    if (!clearedPhoneEntries && WatchPushService.phoneConfigChanged(original, finalConfig)) {
       WatchPushService.pending = true;
       return;
     }
+    const finalDefaultIncluded: boolean = WatchPushService.defaultIncluded(finalConfig);
+    const finalPhoneCount: number = finalConfig.disabled ? 0 : finalConfig.entries.length;
+    const finalTotal: number = finalPhoneCount + (finalDefaultIncluded ? 1 : 0);
+    WatchPushService.status.defaultLinkAvailable = finalConfig.defaultEntry !== null;
+    if (finalConfig.disabled && finalConfig.entries.length > 0 && !finalDefaultIncluded) {
+      WatchPushService.status.state = WatchPushState.DISABLED;
+      WatchPushService.status.registeredCount = 0;
+      WatchPushService.status.totalCount = finalConfig.entries.length;
+      WatchPushService.status.errorCode = lastError;
+      WatchPushService.publish();
+      return;
+    }
+    if (finalTotal === 0) {
+      WatchPushService.status.state = WatchPushState.UNCONFIGURED;
+      WatchPushService.status.registeredCount = 0;
+      WatchPushService.status.totalCount = 0;
+      WatchPushService.status.errorCode = 0;
+      WatchPushService.publish();
+      return;
+    }
+    let registered: number = defaultRegistered + phoneRegistered;
+    if (registered > finalTotal) {
+      registered = finalTotal;
+    }
+    WatchPushService.status.totalCount = finalTotal;
     WatchPushService.status.registeredCount = registered;
-    WatchPushService.status.totalCount = config.entries.length;
-    if (registered === config.entries.length) {
+    if (registered === finalTotal) {
       WatchPushService.status.state = WatchPushState.ACTIVE;
       WatchPushService.status.errorCode = 0;
     } else if (registered > 0) {
@@ -296,22 +474,79 @@ export class WatchPushService {
     await WatchPushService.refreshPermission();
   }
 
+  /** 保存自动注册失败状态时避免配置监听器把当前校准重复排队。 */
+  private static markDefaultRegistrationFailed(): void {
+    WatchPushService.internalProvisioningWrite = true;
+    try {
+      WatchProvisioningService.markDefaultRegistrationFailed();
+    } finally {
+      WatchPushService.internalProvisioningWrite = false;
+    }
+  }
+
+  /** 首次安装时向默认服务器注册手表自己的 Token，由服务端生成并返回 device_key。 */
+  private static async registerDefault(token: string): Promise<DefaultRegistrationResult> {
+    const result: DefaultRegistrationResult = new DefaultRegistrationResult();
+    const request: DefaultPushRegisterRequest = new DefaultPushRegisterRequest();
+    request.device_token = token;
+    const response: PushHttpResult = await WatchPushService.request(
+      `${WatchApiConfig.DEFAULT_BASE_URL}${WatchApiConfig.REGISTER_PATH}`,
+      http.RequestMethod.POST, request);
+    if (!response.ok) {
+      result.errorCode = response.errorCode > 0 ? response.errorCode : response.statusCode;
+      return result;
+    }
+    const deviceKey: string = WatchPushService.extractDeviceKey(response.responseText);
+    if (deviceKey.length === 0) {
+      result.errorCode = -1;
+      return result;
+    }
+    result.ok = true;
+    result.deviceKey = deviceKey;
+    return result;
+  }
+
+  /** 从注册响应中提取并校验 device_key，兼容新字段和旧版 key 字段。 */
+  private static extractDeviceKey(responseText: string): string {
+    try {
+      const raw: Record<string, Object> = JSON.parse(responseText) as Record<string, Object>;
+      const dataValue: Object | undefined = raw['data'];
+      if (dataValue === undefined || dataValue === null || typeof dataValue !== 'object') {
+        return '';
+      }
+      const data: Record<string, Object> = dataValue as Record<string, Object>;
+      const current: Object | undefined = data['device_key'];
+      const legacy: Object | undefined = data['key'];
+      let value: string = '';
+      if (typeof current === 'string') {
+        value = (current as string).trim();
+      } else if (typeof legacy === 'string') {
+        value = (legacy as string).trim();
+      }
+      return /^[A-Za-z0-9._~-]{1,160}$/.test(value) ? value : '';
+    } catch (_error) {
+      return '';
+    }
+  }
+
   private static async register(entry: WatchProvisionEntry, token: string): Promise<PushHttpResult> {
     const request: PushRegisterRequest = new PushRegisterRequest();
     request.device_key = entry.deviceKey;
     request.device_token = token;
-    return WatchPushService.request(`${entry.baseURL}/register`, http.RequestMethod.POST, request);
+    return WatchPushService.request(`${entry.baseURL}${WatchApiConfig.REGISTER_PATH}`,
+      http.RequestMethod.POST, request);
   }
 
   private static async unregister(entry: WatchProvisionEntry): Promise<PushHttpResult> {
     const request: PushUnregisterRequest = new PushUnregisterRequest();
     request.device_key = entry.deviceKey;
     const result: PushHttpResult =
-      await WatchPushService.request(`${entry.baseURL}/register`, http.RequestMethod.DELETE, request);
+      await WatchPushService.request(`${entry.baseURL}${WatchApiConfig.REGISTER_PATH}`,
+        http.RequestMethod.DELETE, request);
     return result;
   }
 
-  /** 单次 JSON 请求只返回状态码，不记录 URL、Key 或 Token。 */
+  /** 单次 JSON 请求返回状态码和内存响应文本，不记录 URL、Key 或 Token。 */
   private static async request(url: string, method: http.RequestMethod, body: Object): Promise<PushHttpResult> {
     const result: PushHttpResult = new PushHttpResult();
     const client: http.HttpRequest = http.createHttp();
@@ -333,6 +568,7 @@ export class WatchPushService {
       if (response.responseCode >= 200 && response.responseCode < 300) {
         let code: number = response.responseCode;
         if (typeof response.result === 'string' && response.result.length > 0) {
+          result.responseText = response.result;
           try {
             const envelope: PushEnvelope = JSON.parse(response.result) as PushEnvelope;
             if (typeof envelope.code === 'number') {

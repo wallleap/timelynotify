@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-29T15:33:51Z",
+  "updated_at": "2026-12-30T03:32:15Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "c12db0ab96498f56bb7084f3a89938ac7bc9778dee20f9aabf9cd4a89debae88",
-      "size": 77666,
-      "normalized_sha256": "c12db0ab96498f56bb7084f3a89938ac7bc9778dee20f9aabf9cd4a89debae88"
+      "sha256": "18f2835784c0341f832df599254eb05ec81f2a1c166cfef7e7ab6bc3870ddbc4",
+      "size": 80224,
+      "normalized_sha256": "18f2835784c0341f832df599254eb05ec81f2a1c166cfef7e7ab6bc3870ddbc4"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "d5216f3a209aca1473044fd210e0b93b6669a274f3a348e209fbd8a1624e8728",
-      "size": 54450,
-      "normalized_sha256": "d5216f3a209aca1473044fd210e0b93b6669a274f3a348e209fbd8a1624e8728"
+      "sha256": "557a2ee3240795979688bb5e5ee74285730add29d625d18f670739f237be1be0",
+      "size": 58309,
+      "normalized_sha256": "557a2ee3240795979688bb5e5ee74285730add29d625d18f670739f237be1be0"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "aa1e537fc18aba3eebbf0bbc49e12be4b5b6c5f32e7af26c96161912b9f98896",
-      "size": 101040,
-      "normalized_sha256": "aa1e537fc18aba3eebbf0bbc49e12be4b5b6c5f32e7af26c96161912b9f98896"
+      "sha256": "1feddf9285ad6ecb363ffeacfeb321de7f7b3e5ec4b4e37ac6675df755a89c08",
+      "size": 103418,
+      "normalized_sha256": "1feddf9285ad6ecb363ffeacfeb321de7f7b3e5ec4b4e37ac6675df755a89c08"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -729,9 +729,9 @@
     },
     "entry/src/main/ets/services/WatchSyncProtocol.ets": {
       "role": "index",
-      "sha256": "d5669da283c906abd7f0cbdd12306c885fa4169b8c1440c844e9236c2f537446",
-      "size": 13661,
-      "normalized_sha256": "d5669da283c906abd7f0cbdd12306c885fa4169b8c1440c844e9236c2f537446"
+      "sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9",
+      "size": 16446,
+      "normalized_sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9"
     },
     "entry/src/main/ets/services/WatchSyncService.ets": {
       "role": "index",
@@ -1850,9 +1850,9 @@
     },
     "scripts/watch-sync.test.cjs": {
       "role": "index",
-      "sha256": "810717d1afebdb18c171982933f20e811eb9008362f326e25d6acc873420685a",
-      "size": 62006,
-      "normalized_sha256": "810717d1afebdb18c171982933f20e811eb9008362f326e25d6acc873420685a"
+      "sha256": "0d59803973306065ad5eb31f33d9af7bb0679ab97d1ad8e8b9fc7bcf7f042e39",
+      "size": 82460,
+      "normalized_sha256": "0d59803973306065ad5eb31f33d9af7bb0679ab97d1ad8e8b9fc7bcf7f042e39"
     },
     "signature/debug.cer": {
       "role": "index",
@@ -1912,6 +1912,12 @@
       "size": 4515,
       "normalized_sha256": "d1f51d7d3ed15bee5747c544f123d4a7d10fc3eea37c4986e041112b52f81190"
     },
+    "wearable/src/main/ets/config/WatchApiConfig.ets": {
+      "role": "index",
+      "sha256": "5ae24e57c07ad1953f033c769e9a5330eca72f284f9cb8971cfa1d825783a9ad",
+      "size": 645,
+      "normalized_sha256": "5ae24e57c07ad1953f033c769e9a5330eca72f284f9cb8971cfa1d825783a9ad"
+    },
     "wearable/src/main/ets/pages/Detail.ets": {
       "role": "index",
       "sha256": "7197d4e0fa7bcbf2f6f352be85cd523f0de19bb1f168f98b2a19ecd303390b3c",
@@ -1920,9 +1926,9 @@
     },
     "wearable/src/main/ets/pages/Index.ets": {
       "role": "index",
-      "sha256": "4f207c1b821ddf01c8059391dee47d10022e2acb9bd01ce75b64738b7b0e0337",
-      "size": 28594,
-      "normalized_sha256": "4f207c1b821ddf01c8059391dee47d10022e2acb9bd01ce75b64738b7b0e0337"
+      "sha256": "2ecacd4e4f84d2cf736ce3d94d2b0186319382ac9fe8b5d0a55b86aaf0e21061",
+      "size": 34584,
+      "normalized_sha256": "2ecacd4e4f84d2cf736ce3d94d2b0186319382ac9fe8b5d0a55b86aaf0e21061"
     },
     "wearable/src/main/ets/services/WatchCacheCipher.ets": {
       "role": "index",
@@ -1936,6 +1942,12 @@
       "size": 4644,
       "normalized_sha256": "a3432c31d36c1ed1ac681996f5217cc78007d9c7c477ac771267f6391b13fd6b"
     },
+    "wearable/src/main/ets/services/WatchClipboardService.ets": {
+      "role": "index",
+      "sha256": "a6d31550f8c9623ed305b5ae113659331bb15a2cb3042884ce3b8ad28d23c0e1",
+      "size": 723,
+      "normalized_sha256": "a6d31550f8c9623ed305b5ae113659331bb15a2cb3042884ce3b8ad28d23c0e1"
+    },
     "wearable/src/main/ets/services/WatchNavigation.ets": {
       "role": "index",
       "sha256": "59d8a3a562bfe19fc56d41100245b724beff0b3855453bc25e4c974cd9b77778",
@@ -1944,15 +1956,15 @@
     },
     "wearable/src/main/ets/services/WatchProvisionStore.ets": {
       "role": "index",
-      "sha256": "e95ff7da6dfad5d7df2a48e2651a136280bab5ac7902522c05f319b2ce630cd1",
-      "size": 3591,
-      "normalized_sha256": "e95ff7da6dfad5d7df2a48e2651a136280bab5ac7902522c05f319b2ce630cd1"
+      "sha256": "845c19db975264ad46595fb4f0a17a45da0dc77927564a9d66ed27a5445288d8",
+      "size": 3882,
+      "normalized_sha256": "845c19db975264ad46595fb4f0a17a45da0dc77927564a9d66ed27a5445288d8"
     },
     "wearable/src/main/ets/services/WatchProvisioningService.ets": {
       "role": "index",
-      "sha256": "9437586b9ad5a9e7fd8e0a261d98f03c752edb0631868eb33f06f854be0fcc6f",
-      "size": 6224,
-      "normalized_sha256": "9437586b9ad5a9e7fd8e0a261d98f03c752edb0631868eb33f06f854be0fcc6f"
+      "sha256": "6d06dcb78f14a47c7cd9868be1f5268505c2666d61ca3172a3e3693d5b8ae333",
+      "size": 11150,
+      "normalized_sha256": "6d06dcb78f14a47c7cd9868be1f5268505c2666d61ca3172a3e3693d5b8ae333"
     },
     "wearable/src/main/ets/services/WatchPushPayload.ets": {
       "role": "index",
@@ -1962,15 +1974,15 @@
     },
     "wearable/src/main/ets/services/WatchPushService.ets": {
       "role": "index",
-      "sha256": "146f1c3e93c644813e07811bf84b13e9dff3957476210e2acc1b8afd3b40cf23",
-      "size": 13132,
-      "normalized_sha256": "146f1c3e93c644813e07811bf84b13e9dff3957476210e2acc1b8afd3b40cf23"
+      "sha256": "de3cf20da9418051640e1b6400007063065b0d368d2888700cb2993448f27a9c",
+      "size": 23433,
+      "normalized_sha256": "de3cf20da9418051640e1b6400007063065b0d368d2888700cb2993448f27a9c"
     },
     "wearable/src/main/ets/services/WatchSyncProtocol.ets": {
       "role": "index",
-      "sha256": "d5669da283c906abd7f0cbdd12306c885fa4169b8c1440c844e9236c2f537446",
-      "size": 13661,
-      "normalized_sha256": "d5669da283c906abd7f0cbdd12306c885fa4169b8c1440c844e9236c2f537446"
+      "sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9",
+      "size": 16446,
+      "normalized_sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9"
     },
     "wearable/src/main/ets/services/WatchSyncService.ets": {
       "role": "index",
@@ -2004,9 +2016,15 @@
     },
     "wearable/src/main/resources/base/element/string.json": {
       "role": "index",
-      "sha256": "a23de11612ca6f849fceeef837610ba26e800a1b8d62a02e03ffea0d2dbcf652",
-      "size": 3579,
-      "normalized_sha256": "a23de11612ca6f849fceeef837610ba26e800a1b8d62a02e03ffea0d2dbcf652"
+      "sha256": "bde038d4fa196e6509527c7ffd6889fdd580e3dedc642cc59731ea0525e1d6dc",
+      "size": 4181,
+      "normalized_sha256": "bde038d4fa196e6509527c7ffd6889fdd580e3dedc642cc59731ea0525e1d6dc"
+    },
+    "wearable/src/main/resources/base/media/copy.svg": {
+      "role": "index",
+      "sha256": "091f7e034ff9d70cb72ffc1ea11d2e59098c57a09c0c981b656cec309b327041",
+      "size": 1185,
+      "normalized_sha256": "091f7e034ff9d70cb72ffc1ea11d2e59098c57a09c0c981b656cec309b327041"
     },
     "wearable/src/main/resources/base/media/ic_back.svg": {
       "role": "index",
@@ -2052,9 +2070,9 @@
     },
     "wearable/src/main/resources/en_US/element/string.json": {
       "role": "index",
-      "sha256": "94fd19c0a23f076c47f13a9b11e1ed4724e1bd9f1758b39cb955fe8ccfa7ff85",
-      "size": 3684,
-      "normalized_sha256": "94fd19c0a23f076c47f13a9b11e1ed4724e1bd9f1758b39cb955fe8ccfa7ff85"
+      "sha256": "e1e0515d72e7edfc04a9af49d7201e3eb9cefb476777b8a84f778ac7cdf94aa1",
+      "size": 4294,
+      "normalized_sha256": "e1e0515d72e7edfc04a9af49d7201e3eb9cefb476777b8a84f778ac7cdf94aa1"
     },
     "wearable/src/main/resources/rawfile/agconnect-services.json": {
       "role": "index",
