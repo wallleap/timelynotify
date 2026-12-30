@@ -2083,6 +2083,98 @@
     {
       "name": "theme_switch_failed",
       "value": "Failed to switch theme"
+    },
+    {
+      "name": "watch_sync_title",
+      "value": "Watch sync"
+    },
+    {
+      "name": "watch_sync_disabled",
+      "value": "Off. Enable it to view recent unexpired notifications on your watch."
+    },
+    {
+      "name": "watch_sync_loading",
+      "value": "Waiting for the phone and watch to connect"
+    },
+    {
+      "name": "watch_sync_ready",
+      "value": "Connected to %s. Up to 50 recent notifications can sync."
+    },
+    {
+      "name": "watch_sync_sending",
+      "value": "Syncing notifications to %s"
+    },
+    {
+      "name": "watch_sync_no_device",
+      "value": "No connected HarmonyOS watch with TimelyNotify was found"
+    },
+    {
+      "name": "watch_sync_no_app",
+      "value": "TimelyNotify is not installed on the watch"
+    },
+    {
+      "name": "watch_sync_service_unavailable",
+      "value": "Watch sync is unavailable. Check the connection, Huawei ID authorization, and Wear Engine configuration."
+    },
+    {
+      "name": "watch_sync_discovering",
+      "value": "Finding connected watches…"
+    },
+    {
+      "name": "watch_sync_choose_device",
+      "value": "Choose a watch to sync"
+    },
+    {
+      "name": "watch_sync_save_failed",
+      "value": "Failed to save watch sync settings"
+    },
+    {
+      "name": "watch_sync_permission_hint",
+      "value": "Make sure the watch is paired, has TimelyNotify installed, and stays connected in Huawei Health. If no device appears, confirm that Wear Engine is enabled for the app."
+    },
+    {
+      "name": "watch_content_title",
+      "value": "Sync decrypted notifications"
+    },
+    {
+      "name": "watch_content_desc",
+      "value": "Read notifications decrypted by your phone offline on this watch."
+    },
+    {
+      "name": "watch_content_confirm",
+      "value": "Allow offline viewing on %s?"
+    },
+    {
+      "name": "watch_content_warning",
+      "value": "Decrypted titles, messages, sources and verification codes will be sent to this watch and stored encrypted. Anyone who can unlock it can read them. After you turn this off, an offline watch must reconnect and receive the removal request to clear saved content."
+    },
+    {
+      "name": "watch_content_off",
+      "value": "Sharing stopped. If offline, reconnect and open both apps to remove saved copies."
+    },
+    {
+      "name": "watch_decrypt_failed",
+      "value": "Decryption failed. Check the key on your phone."
+    },
+    {
+      "name": "watch_default_source",
+      "value": "TimelyNotify"
+    },
+    {
+      "name": "watch_other_source",
+      "value": "Other notifications"
+    },
+    {
+      "name": "watch_encrypted_title",
+      "value": "Encrypted notification"
+    },
+    {
+      "name": "watch_encrypted_source",
+      "value": "Encrypted"
+    },
+    {
+      "name": "watch_encrypted_subtitle",
+      "value": "View on your phone"
     }
   ]
 }

@@ -1,0 +1,82 @@
+{
+  "module": {
+    "name": "wearable",
+    "type": "entry",
+    "description": "$string:module_desc",
+    "mainElement": "WatchAbility",
+    "deviceTypes": [
+      "wearable"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "metadata": [
+      {
+        "name": "client_id",
+        "value": "1532776613270319808"
+      },
+      {
+        "name": "app_id",
+        "value": "6917614352726343880"
+      },
+      {
+        "name": "wearEngineRemoteAppNameList",
+        "value": "cn.oicode.timelynotify"
+      },
+      {
+        "name": "wearEngineUIAbilityName",
+        "value": "WatchAbility"
+      },
+      {
+        "name": "wearEngineAwaitRegisterReceiver",
+        "value": "true"
+      }
+    ],
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET",
+        "reason": "$string:permission_internet_reason"
+      },
+      {
+        "name": "ohos.permission.GET_NETWORK_INFO",
+        "reason": "$string:permission_network_reason"
+      }
+    ],
+    "abilities": [
+      {
+        "name": "WatchAbility",
+        "srcEntry": "./ets/abilities/WatchAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_layered_image",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:app_foreground",
+        "startWindowBackground": "$color:watch_bg",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.security.NETWORK_SECURITY_CONFIG",
+            "resource": "$profile:network_security_config"
+          },
+          {
+            "name": "client_id",
+            "value": "1532776613270319808"
+          },
+          {
+            "name": "app_id",
+            "value": "6917614352726343880"
+          }
+        ],
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "ohos.want.action.home"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

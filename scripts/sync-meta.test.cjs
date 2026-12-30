@@ -99,7 +99,8 @@ function fixture() {
     }) } },
     './ServerManager': { ServerManager: { getInstance: () => ({ ensureLoaded: async () => {},
       getList: () => [server], rememberHistory: async () => { state.remembered++; return true; } }) } },
-    './DeviceRegisterService': {}
+    './DeviceRegisterService': {},
+    './WatchSyncService': { WatchSyncService: { notifyLocalDataChanged() {} } }
   }, { AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
     setTimeout: () => 1, clearTimeout() {} }).NotifySyncService.getInstance();
   sync.foreground = true;

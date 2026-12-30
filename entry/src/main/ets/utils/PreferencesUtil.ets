@@ -65,6 +65,13 @@ export class PreferencesUtil {
   static readonly KEY_ANTI_PEEP_SETTINGS: string = 'anti_peep_settings';
   /** 通知列表是否按 group 分组显示：'true'（分组，默认）/ 'false'（平铺不分组） */
   static readonly KEY_GROUP_ENABLED: string = 'group_enabled';
+  /** 手机是否允许向前台手表发送本地通知快照。 */
+  static readonly KEY_WATCH_SYNC_ENABLED: string = 'watch_sync_enabled';
+  /** 用户选定的 Wear Engine 手表随机标识与显示名称，仅保存在手机本地。 */
+  static readonly KEY_WATCH_TARGET_ID: string = 'watch_target_id';
+  static readonly KEY_WATCH_TARGET_NAME: string = 'watch_target_name';
+  /** 记录手表解密内容的设备授权及离线待撤销目标，不存放密钥。 */
+  static readonly KEY_WATCH_CONTENT_POLICY: string = 'watch_content_policy';
   /** 用户主动展开的通知分组 group_key 列表，JSON 字符串；同名分组跨服务器共用展开状态。 */
   static readonly KEY_NOTIFY_EXPANDED_GROUPS: string = 'notify_expanded_groups';
   private static readonly STORE_NAME: string = 'timelynotify_prefs';

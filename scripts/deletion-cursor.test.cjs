@@ -109,7 +109,8 @@ function fixture() {
     './ServerManager': { ServerManager: { getInstance: () => ({
       ensureLoaded: async () => {}, getList: () => [server], rememberHistory: async () => true
     }) } },
-    './DeviceRegisterService': {}
+    './DeviceRegisterService': {},
+    './WatchSyncService': { WatchSyncService: { notifyLocalDataChanged() {} } }
   }, {
     AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => {
       storage.set(key, value); if (key === 'revision') state.revisions++;

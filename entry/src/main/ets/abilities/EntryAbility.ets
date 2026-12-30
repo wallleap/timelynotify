@@ -8,6 +8,7 @@ import { AppContextStore } from '../common/AppContextStore';
 import { DeviceRegisterService } from '../services/DeviceRegisterService';
 import { ServerManager } from '../services/ServerManager';
 import { NotifySyncService } from '../services/NotifySyncService';
+import { WatchSyncService } from '../services/WatchSyncService';
 import { AppUpdateService } from '../services/AppUpdateService';
 import { DonationService } from '../services/DonationService';
 import { LanguageService } from '../services/LanguageService';
@@ -81,6 +82,8 @@ export default class EntryAbility extends UIAbility {
     this.applyImmersiveLightPreference();
     // 预热通知点击跳转偏好缓存，避免冷启动后首次点击详情时再等待磁盘读取
     NotifyClickSettingsService.isUrlEnabled().catch(() => undefined);
+    // 在首个前台周期前恢复手表同步设置，通信接收器仍只在前台注册。
+    WatchSyncService.ensureLoaded().catch(() => undefined);
     // 立刻触发 ServerManager 异步加载（与页面渲染/窗口创建并行），
     // 但任何消费 currentId/baseURL 的路径都必须先 await ensureLoaded()
     this.bootstrapServerManager();
@@ -99,6 +102,7 @@ export default class EntryAbility extends UIAbility {
     this.pushClickSequence++;
     this.unregisterAvoidAreaChange();
     NotifySyncService.getInstance().pause();
+    WatchSyncService.stop().catch(() => undefined);
     hilog.info(DOMAIN, TAG, 'Ability onDestroy');
   }
 
@@ -137,6 +141,7 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     hilog.info(DOMAIN, TAG, 'Ability onForeground');
     NotifySyncService.getInstance().startForeground();
+    WatchSyncService.start(this.context).catch(() => undefined);
     // 启动或回前台时静默检测更新；短时间内重复进入由服务层节流。
     AppUpdateService.onForeground(this.context);
     // 回前台自动刷新通知列表（后台→前台切换场景）
@@ -148,6 +153,8 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     hilog.info(DOMAIN, TAG, 'Ability onBackground');
     NotifySyncService.getInstance().pause();
+    // 手机离开前台后不再提供通知快照；抬腕提醒继续由系统通知转发承担。
+    WatchSyncService.stop().catch(() => undefined);
     // 离开前台即清理桌面图标角标；后续新推送仍可重新产生角标。
     this.clearBadgeNumber();
   }

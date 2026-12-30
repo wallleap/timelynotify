@@ -13,6 +13,7 @@ import { MessageCacheStore } from './MessageCacheStore';
 import { MessageListResult, NotifyMessageService } from './NotifyMessageService';
 import { ServerManager } from './ServerManager';
 import { DeviceRegisterService } from './DeviceRegisterService';
+import { WatchSyncService } from './WatchSyncService';
 
 const TAG: string = 'NotifySync';
 
@@ -292,6 +293,7 @@ export class NotifySyncService {
   private publishRevision(): void {
     AppStorage.setOrCreate(KEY_NOTIFY_SYNC_REVISION,
       (AppStorage.get<number>(KEY_NOTIFY_SYNC_REVISION) ?? 0) + 1);
+    WatchSyncService.notifyLocalDataChanged();
   }
 
   private recordPage(count: number): void {

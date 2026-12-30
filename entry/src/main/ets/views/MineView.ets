@@ -16,6 +16,7 @@ import {
 } from '../utils/ImmersiveUtil';
 import { hdsMaterial, HdsNavigation, HdsNavigationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
 import { NotifySettingsSection } from '../components/minesections/NotifySettingsSection';
+import { WatchSyncSection } from '../components/minesections/WatchSyncSection';
 import { AppInfoSection } from '../components/minesections/AppInfoSection';
 import { AboutSection } from '../components/minesections/AboutSection';
 import { AboutFooter } from '../components/minesections/AboutFooter';
@@ -328,6 +329,9 @@ export struct MineView {
 
         // 顶部直接展示系统通知权限状态，不混入应用内订阅偏好。
         this.notificationPermissionCard();
+
+        // 手表仅在用户明确授权后接收脱敏的本地通知快照。
+        WatchSyncSection();
 
         // 通知设置板块：应用内订阅开关独立于顶部系统权限卡片，导出通知单独成卡片
         NotifySettingsSection();

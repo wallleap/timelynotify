@@ -1,0 +1,14 @@
+{
+  "color": [
+    { "name": "watch_bg", "value": "#000000" },
+    { "name": "watch_surface", "value": "#191919" },
+    { "name": "watch_surface_high", "value": "#272727" },
+    { "name": "watch_text_primary", "value": "#FFFFFF" },
+    { "name": "watch_text_secondary", "value": "#D1D1D1" },
+    { "name": "watch_text_tertiary", "value": "#9B9B9B" },
+    { "name": "watch_accent", "value": "#FF9A62" },
+    { "name": "watch_accent_pressed", "value": "#D96B32" },
+    { "name": "watch_code", "value": "#FFD2B5" },
+    { "name": "watch_danger", "value": "#FF7A75" }
+  ]
+}
