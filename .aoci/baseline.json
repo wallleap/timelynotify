@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-10-21T01:31:40Z",
-  "updated_at": "2026-12-18T01:40:59Z",
+  "updated_at": "2026-12-30T03:32:15Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -99,9 +99,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "f8344c26cbb611d03f23f00324f5f0747a148da92b0ef1bb6a5890bd3fe65a92",
-      "size": 72383,
-      "normalized_sha256": "f8344c26cbb611d03f23f00324f5f0747a148da92b0ef1bb6a5890bd3fe65a92"
+      "sha256": "18f2835784c0341f832df599254eb05ec81f2a1c166cfef7e7ab6bc3870ddbc4",
+      "size": 80224,
+      "normalized_sha256": "18f2835784c0341f832df599254eb05ec81f2a1c166cfef7e7ab6bc3870ddbc4"
     },
     "SERVER_API.md": {
       "role": "index",
@@ -111,15 +111,15 @@
     },
     "TESTING.md": {
       "role": "index",
-      "sha256": "d1a0d296356fc2863cfc34a1b2a65d06912d575d601668f93b47f6ae89dfc35a",
-      "size": 47561,
-      "normalized_sha256": "d1a0d296356fc2863cfc34a1b2a65d06912d575d601668f93b47f6ae89dfc35a"
+      "sha256": "557a2ee3240795979688bb5e5ee74285730add29d625d18f670739f237be1be0",
+      "size": 58309,
+      "normalized_sha256": "557a2ee3240795979688bb5e5ee74285730add29d625d18f670739f237be1be0"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "d6331d0bc2cdff735b5ce54dd0419818a0b0da05a46d8173a53f5aa72a378899",
-      "size": 79501,
-      "normalized_sha256": "d6331d0bc2cdff735b5ce54dd0419818a0b0da05a46d8173a53f5aa72a378899"
+      "sha256": "1feddf9285ad6ecb363ffeacfeb321de7f7b3e5ec4b4e37ac6675df755a89c08",
+      "size": 103418,
+      "normalized_sha256": "1feddf9285ad6ecb363ffeacfeb321de7f7b3e5ec4b4e37ac6675df755a89c08"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -159,9 +159,9 @@
     },
     "build-profile.json5": {
       "role": "index",
-      "sha256": "394fb96fdc9f338358f5d670bd0c2f85d49192a1b62602967b4e048917091d3b",
-      "size": 2801,
-      "normalized_sha256": "394fb96fdc9f338358f5d670bd0c2f85d49192a1b62602967b4e048917091d3b"
+      "sha256": "cebdcc8c1e58f87b11c1aa78bc3a494f1d011782ff80dc19ed8ebefdeac51af5",
+      "size": 3036,
+      "normalized_sha256": "cebdcc8c1e58f87b11c1aa78bc3a494f1d011782ff80dc19ed8ebefdeac51af5"
     },
     "code-linter.json5": {
       "role": "index",
@@ -213,9 +213,9 @@
     },
     "entry/src/main/ets/abilities/EntryAbility.ets": {
       "role": "index",
-      "sha256": "7145b78ebd9409836a06f9cda6197fb9a092511093b51edf997ab08aba6c1b0b",
-      "size": 25966,
-      "normalized_sha256": "7145b78ebd9409836a06f9cda6197fb9a092511093b51edf997ab08aba6c1b0b"
+      "sha256": "cf76cba9e2ac198985f35b1ff5c0488dab242fbb9b6cf917db936fd2393eadea",
+      "size": 26462,
+      "normalized_sha256": "cf76cba9e2ac198985f35b1ff5c0488dab242fbb9b6cf917db936fd2393eadea"
     },
     "entry/src/main/ets/abilities/EntryBackupAbility.ets": {
       "role": "index",
@@ -312,6 +312,12 @@
       "sha256": "9e097106361a4a9b57f5652653c955cc2aedc0e84f32fac1d6486513a04c1654",
       "size": 11603,
       "normalized_sha256": "9e097106361a4a9b57f5652653c955cc2aedc0e84f32fac1d6486513a04c1654"
+    },
+    "entry/src/main/ets/components/minesections/WatchSyncSection.ets": {
+      "role": "index",
+      "sha256": "2d71f17ae18611cca7482a8d1ca2cc69b925589734eadafe532c2dd51c919f2d",
+      "size": 8682,
+      "normalized_sha256": "2d71f17ae18611cca7482a8d1ca2cc69b925589734eadafe532c2dd51c919f2d"
     },
     "entry/src/main/ets/components/notify/NotifyContentState.ets": {
       "role": "index",
@@ -699,9 +705,9 @@
     },
     "entry/src/main/ets/services/NotifySyncService.ets": {
       "role": "index",
-      "sha256": "70919db143fd8a0355eb5c1b7537d9a24c5e89990f623d2b37a370e853163177",
-      "size": 25233,
-      "normalized_sha256": "70919db143fd8a0355eb5c1b7537d9a24c5e89990f623d2b37a370e853163177"
+      "sha256": "9b6c7724bb2d7dd1ee4c7ad32e5092479b002d300075e0b7c04079f00d706a5e",
+      "size": 25335,
+      "normalized_sha256": "9b6c7724bb2d7dd1ee4c7ad32e5092479b002d300075e0b7c04079f00d706a5e"
     },
     "entry/src/main/ets/services/ServerManager.ets": {
       "role": "index",
@@ -714,6 +720,24 @@
       "sha256": "dd20b32361c4c748fdb55ae802fbddb8e806184c468f7402c3ae878205f3ac0d",
       "size": 4784,
       "normalized_sha256": "dd20b32361c4c748fdb55ae802fbddb8e806184c468f7402c3ae878205f3ac0d"
+    },
+    "entry/src/main/ets/services/WatchContentFormatter.ets": {
+      "role": "index",
+      "sha256": "4faedb60f79abdee1dbe0a8216e8b822d2689cc467d4cd6100c78c8e0744bbbb",
+      "size": 1933,
+      "normalized_sha256": "4faedb60f79abdee1dbe0a8216e8b822d2689cc467d4cd6100c78c8e0744bbbb"
+    },
+    "entry/src/main/ets/services/WatchSyncProtocol.ets": {
+      "role": "index",
+      "sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9",
+      "size": 16446,
+      "normalized_sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9"
+    },
+    "entry/src/main/ets/services/WatchSyncService.ets": {
+      "role": "index",
+      "sha256": "f9167456f60d7caa9def52f19e912409a79041853f45c90c1b85b5bb2f199cec",
+      "size": 35935,
+      "normalized_sha256": "f9167456f60d7caa9def52f19e912409a79041853f45c90c1b85b5bb2f199cec"
     },
     "entry/src/main/ets/utils/HttpUtil.ets": {
       "role": "index",
@@ -741,9 +765,9 @@
     },
     "entry/src/main/ets/utils/PreferencesUtil.ets": {
       "role": "index",
-      "sha256": "f61de4338992024ac05e1d698e5522e68e57c51b9af1ccd799fa3c8e36679cc6",
-      "size": 6262,
-      "normalized_sha256": "f61de4338992024ac05e1d698e5522e68e57c51b9af1ccd799fa3c8e36679cc6"
+      "sha256": "ef5dc1f859aebb663a95b70d1d3e655b40634c8952c0bd949c35cabf620d0e59",
+      "size": 6815,
+      "normalized_sha256": "ef5dc1f859aebb663a95b70d1d3e655b40634c8952c0bd949c35cabf620d0e59"
     },
     "entry/src/main/ets/utils/ServerUrlUtil.ets": {
       "role": "index",
@@ -759,9 +783,9 @@
     },
     "entry/src/main/ets/views/MineView.ets": {
       "role": "index",
-      "sha256": "d6294cc63649027758b49d732304da27aee885474d8c7d639cf7f234a49ff9e6",
-      "size": 22165,
-      "normalized_sha256": "d6294cc63649027758b49d732304da27aee885474d8c7d639cf7f234a49ff9e6"
+      "sha256": "077d1976127beec71171e4f8f3169d91d80c00fe3691cdffb41e57d8b2f85f3e",
+      "size": 22355,
+      "normalized_sha256": "077d1976127beec71171e4f8f3169d91d80c00fe3691cdffb41e57d8b2f85f3e"
     },
     "entry/src/main/ets/views/NotifyView.ets": {
       "role": "index",
@@ -795,9 +819,9 @@
     },
     "entry/src/main/resources/base/element/string.json": {
       "role": "index",
-      "sha256": "24839cb14ecf396bcd61ce5bf7f1ae30d656d7adc4602aae760f7a282b0cf432",
-      "size": 51751,
-      "normalized_sha256": "24839cb14ecf396bcd61ce5bf7f1ae30d656d7adc4602aae760f7a282b0cf432"
+      "sha256": "ee2bc8daef103784ab1ce4f86d7817dbad2a81e4a5add44984d55e6c2bc059e2",
+      "size": 54521,
+      "normalized_sha256": "ee2bc8daef103784ab1ce4f86d7817dbad2a81e4a5add44984d55e6c2bc059e2"
     },
     "entry/src/main/resources/base/media/app_icon.png": {
       "role": "index",
@@ -1107,6 +1131,12 @@
       "size": 2180,
       "normalized_sha256": "9c05b88925b528990142016e2d33709dfa10b6eecb2fde08073d497b1faab6f1"
     },
+    "entry/src/main/resources/base/media/watch.svg": {
+      "role": "index",
+      "sha256": "8792c4d618f03f65a119e1d0036b818d48c263b69a18dfd1b1b9dd68e974a6e0",
+      "size": 261,
+      "normalized_sha256": "8792c4d618f03f65a119e1d0036b818d48c263b69a18dfd1b1b9dd68e974a6e0"
+    },
     "entry/src/main/resources/base/profile/backup_config.json": {
       "role": "index",
       "sha256": "467a97321341fba6872a6c79a25d89b16eded554c94dae3d4a2faa0d99e59358",
@@ -1133,9 +1163,9 @@
     },
     "entry/src/main/resources/en_US/element/string.json": {
       "role": "index",
-      "sha256": "1b769c74441966b339aeacbc21db45e0a9c1a304b224ddd6aedc8af1956dc9aa",
-      "size": 53358,
-      "normalized_sha256": "1b769c74441966b339aeacbc21db45e0a9c1a304b224ddd6aedc8af1956dc9aa"
+      "sha256": "1a2fb9b3f0c2652155c121ed7b1a88582232d57f53ed89de181a32234fec4cc8",
+      "size": 56199,
+      "normalized_sha256": "1a2fb9b3f0c2652155c121ed7b1a88582232d57f53ed89de181a32234fec4cc8"
     },
     "entry/src/main/resources/phone-ldpi/media/app_icon.png": {
       "role": "index",
@@ -1646,9 +1676,9 @@
     },
     "scripts/deletion-cursor.test.cjs": {
       "role": "index",
-      "sha256": "dbd9daa45ff7a41ccd1469052f066538842976d0bd68ae06aa3caf7cbb30bd68",
-      "size": 15088,
-      "normalized_sha256": "dbd9daa45ff7a41ccd1469052f066538842976d0bd68ae06aa3caf7cbb30bd68"
+      "sha256": "18c67d09538410b21711c04aeb94875e06011985073be35b9912b1d28678beec",
+      "size": 15169,
+      "normalized_sha256": "18c67d09538410b21711c04aeb94875e06011985073be35b9912b1d28678beec"
     },
     "scripts/device-token-bindings.test.cjs": {
       "role": "index",
@@ -1730,9 +1760,9 @@
     },
     "scripts/registration-errors.test.cjs": {
       "role": "index",
-      "sha256": "6941cbe7bf769067b4a2c09abbc39a6029171f6a7ca8e64fa4d4dcf7066ee07c",
-      "size": 10449,
-      "normalized_sha256": "6941cbe7bf769067b4a2c09abbc39a6029171f6a7ca8e64fa4d4dcf7066ee07c"
+      "sha256": "b7c788913f10dba41f1e029bda3714e54efcf6d0f53ac450f620869bc8da7665",
+      "size": 10530,
+      "normalized_sha256": "b7c788913f10dba41f1e029bda3714e54efcf6d0f53ac450f620869bc8da7665"
     },
     "scripts/selected-export-query.test.cjs": {
       "role": "index",
@@ -1808,15 +1838,21 @@
     },
     "scripts/sync-meta.test.cjs": {
       "role": "index",
-      "sha256": "afc596ec9e5120b1abd10a5c5f0cde14beffc361b1ba4add4694d7066c7c8002",
-      "size": 11128,
-      "normalized_sha256": "afc596ec9e5120b1abd10a5c5f0cde14beffc361b1ba4add4694d7066c7c8002"
+      "sha256": "9fcb44b46e25fb4ea2e412161140b17021cdda26ca8ed6cca57fe8e19377d921",
+      "size": 11209,
+      "normalized_sha256": "9fcb44b46e25fb4ea2e412161140b17021cdda26ca8ed6cca57fe8e19377d921"
     },
     "scripts/verification-code.test.cjs": {
       "role": "index",
       "sha256": "0c5c739465eef552462d68a8231fd34f499773a129afce77d14fd1dd37ff6815",
       "size": 3220,
       "normalized_sha256": "0c5c739465eef552462d68a8231fd34f499773a129afce77d14fd1dd37ff6815"
+    },
+    "scripts/watch-sync.test.cjs": {
+      "role": "index",
+      "sha256": "0d59803973306065ad5eb31f33d9af7bb0679ab97d1ad8e8b9fc7bcf7f042e39",
+      "size": 82460,
+      "normalized_sha256": "0d59803973306065ad5eb31f33d9af7bb0679ab97d1ad8e8b9fc7bcf7f042e39"
     },
     "signature/debug.cer": {
       "role": "index",
@@ -1839,6 +1875,210 @@
       "role": "index",
       "sha256": "a9e58b7e9cb8f12bc8ab83c2d92eacf198ec1e388de304c9931bfc39be96a685",
       "size": 4086
+    },
+    "wearable/build-profile.json5": {
+      "role": "index",
+      "sha256": "dccd1a3f16aa29a6dd160855c1d94ef0277b7329bde1f80ca365b5b22f2e72a6",
+      "size": 469,
+      "normalized_sha256": "dccd1a3f16aa29a6dd160855c1d94ef0277b7329bde1f80ca365b5b22f2e72a6"
+    },
+    "wearable/hvigorfile.ts": {
+      "role": "index",
+      "sha256": "96b0c1c4c9492360b6d72fd457625aafe460c9a616f74a159c3f5da524d1d3ba",
+      "size": 108,
+      "normalized_sha256": "96b0c1c4c9492360b6d72fd457625aafe460c9a616f74a159c3f5da524d1d3ba"
+    },
+    "wearable/obfuscation-rules.txt": {
+      "role": "index",
+      "sha256": "70ea6c863d79c72693e33acf5e67ec738b0a5ce36a1b07faf9012392912b6dc2",
+      "size": 57,
+      "normalized_sha256": "70ea6c863d79c72693e33acf5e67ec738b0a5ce36a1b07faf9012392912b6dc2"
+    },
+    "wearable/oh-package.json5": {
+      "role": "index",
+      "sha256": "eaf9c49ea7318048136ca679dd334dc88d23ec53b67fde5d0f4ab3057c8a782b",
+      "size": 200,
+      "normalized_sha256": "eaf9c49ea7318048136ca679dd334dc88d23ec53b67fde5d0f4ab3057c8a782b"
+    },
+    "wearable/src/main/ets/abilities/WatchAbility.ets": {
+      "role": "index",
+      "sha256": "69bed1978777192ba3841705ed0c09e0cd3909a76e1db50fe893ebc9357d1fcb",
+      "size": 3632,
+      "normalized_sha256": "69bed1978777192ba3841705ed0c09e0cd3909a76e1db50fe893ebc9357d1fcb"
+    },
+    "wearable/src/main/ets/components/WatchReadingBody.ets": {
+      "role": "index",
+      "sha256": "d1f51d7d3ed15bee5747c544f123d4a7d10fc3eea37c4986e041112b52f81190",
+      "size": 4515,
+      "normalized_sha256": "d1f51d7d3ed15bee5747c544f123d4a7d10fc3eea37c4986e041112b52f81190"
+    },
+    "wearable/src/main/ets/config/WatchApiConfig.ets": {
+      "role": "index",
+      "sha256": "5ae24e57c07ad1953f033c769e9a5330eca72f284f9cb8971cfa1d825783a9ad",
+      "size": 645,
+      "normalized_sha256": "5ae24e57c07ad1953f033c769e9a5330eca72f284f9cb8971cfa1d825783a9ad"
+    },
+    "wearable/src/main/ets/pages/Detail.ets": {
+      "role": "index",
+      "sha256": "7197d4e0fa7bcbf2f6f352be85cd523f0de19bb1f168f98b2a19ecd303390b3c",
+      "size": 11366,
+      "normalized_sha256": "7197d4e0fa7bcbf2f6f352be85cd523f0de19bb1f168f98b2a19ecd303390b3c"
+    },
+    "wearable/src/main/ets/pages/Index.ets": {
+      "role": "index",
+      "sha256": "2ecacd4e4f84d2cf736ce3d94d2b0186319382ac9fe8b5d0a55b86aaf0e21061",
+      "size": 34584,
+      "normalized_sha256": "2ecacd4e4f84d2cf736ce3d94d2b0186319382ac9fe8b5d0a55b86aaf0e21061"
+    },
+    "wearable/src/main/ets/services/WatchCacheCipher.ets": {
+      "role": "index",
+      "sha256": "96bc8667a344ab967656d85169c9d82242941a0bdd8c1907c2c55f9263977d85",
+      "size": 5691,
+      "normalized_sha256": "96bc8667a344ab967656d85169c9d82242941a0bdd8c1907c2c55f9263977d85"
+    },
+    "wearable/src/main/ets/services/WatchCacheStore.ets": {
+      "role": "index",
+      "sha256": "a3432c31d36c1ed1ac681996f5217cc78007d9c7c477ac771267f6391b13fd6b",
+      "size": 4644,
+      "normalized_sha256": "a3432c31d36c1ed1ac681996f5217cc78007d9c7c477ac771267f6391b13fd6b"
+    },
+    "wearable/src/main/ets/services/WatchClipboardService.ets": {
+      "role": "index",
+      "sha256": "a6d31550f8c9623ed305b5ae113659331bb15a2cb3042884ce3b8ad28d23c0e1",
+      "size": 723,
+      "normalized_sha256": "a6d31550f8c9623ed305b5ae113659331bb15a2cb3042884ce3b8ad28d23c0e1"
+    },
+    "wearable/src/main/ets/services/WatchNavigation.ets": {
+      "role": "index",
+      "sha256": "59d8a3a562bfe19fc56d41100245b724beff0b3855453bc25e4c974cd9b77778",
+      "size": 1146,
+      "normalized_sha256": "59d8a3a562bfe19fc56d41100245b724beff0b3855453bc25e4c974cd9b77778"
+    },
+    "wearable/src/main/ets/services/WatchProvisionStore.ets": {
+      "role": "index",
+      "sha256": "845c19db975264ad46595fb4f0a17a45da0dc77927564a9d66ed27a5445288d8",
+      "size": 3882,
+      "normalized_sha256": "845c19db975264ad46595fb4f0a17a45da0dc77927564a9d66ed27a5445288d8"
+    },
+    "wearable/src/main/ets/services/WatchProvisioningService.ets": {
+      "role": "index",
+      "sha256": "6d06dcb78f14a47c7cd9868be1f5268505c2666d61ca3172a3e3693d5b8ae333",
+      "size": 11150,
+      "normalized_sha256": "6d06dcb78f14a47c7cd9868be1f5268505c2666d61ca3172a3e3693d5b8ae333"
+    },
+    "wearable/src/main/ets/services/WatchPushPayload.ets": {
+      "role": "index",
+      "sha256": "58bbf91664d6e1147169bd9cb5a44adf2b43342bbc07e027341947ebc4f3a700",
+      "size": 3682,
+      "normalized_sha256": "58bbf91664d6e1147169bd9cb5a44adf2b43342bbc07e027341947ebc4f3a700"
+    },
+    "wearable/src/main/ets/services/WatchPushService.ets": {
+      "role": "index",
+      "sha256": "de3cf20da9418051640e1b6400007063065b0d368d2888700cb2993448f27a9c",
+      "size": 23433,
+      "normalized_sha256": "de3cf20da9418051640e1b6400007063065b0d368d2888700cb2993448f27a9c"
+    },
+    "wearable/src/main/ets/services/WatchSyncProtocol.ets": {
+      "role": "index",
+      "sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9",
+      "size": 16446,
+      "normalized_sha256": "2dc53fe5084dcac30cda2f39b1fb2f79710b1933acb503aa01e2e06ebca8eab9"
+    },
+    "wearable/src/main/ets/services/WatchSyncService.ets": {
+      "role": "index",
+      "sha256": "a93c1570c78d9f07b9b0cb30aa6113182d8ebfd64330ad162ab6f0eb56c30af3",
+      "size": 23970,
+      "normalized_sha256": "a93c1570c78d9f07b9b0cb30aa6113182d8ebfd64330ad162ab6f0eb56c30af3"
+    },
+    "wearable/src/main/ets/utils/WatchContentFormatter.ets": {
+      "role": "index",
+      "sha256": "4faedb60f79abdee1dbe0a8216e8b822d2689cc467d4cd6100c78c8e0744bbbb",
+      "size": 1933,
+      "normalized_sha256": "4faedb60f79abdee1dbe0a8216e8b822d2689cc467d4cd6100c78c8e0744bbbb"
+    },
+    "wearable/src/main/ets/utils/WatchFormat.ets": {
+      "role": "index",
+      "sha256": "0648d1a6b617d9c6d039d30c4e1f3654d3cd50e0e5bf261dd64b35d1755cd2a4",
+      "size": 2310,
+      "normalized_sha256": "0648d1a6b617d9c6d039d30c4e1f3654d3cd50e0e5bf261dd64b35d1755cd2a4"
+    },
+    "wearable/src/main/module.json5": {
+      "role": "index",
+      "sha256": "d2fbaf6167ea23b147a0b87b9aa298a0cf66d62218a03eb6f130a2efa9d6bc97",
+      "size": 2028,
+      "normalized_sha256": "d2fbaf6167ea23b147a0b87b9aa298a0cf66d62218a03eb6f130a2efa9d6bc97"
+    },
+    "wearable/src/main/resources/base/element/color.json": {
+      "role": "index",
+      "sha256": "3254b79e15ca16d7d890c53176d08ed5f9c40d279dc53f2a743ef2ebe9a32609",
+      "size": 570,
+      "normalized_sha256": "3254b79e15ca16d7d890c53176d08ed5f9c40d279dc53f2a743ef2ebe9a32609"
+    },
+    "wearable/src/main/resources/base/element/string.json": {
+      "role": "index",
+      "sha256": "bde038d4fa196e6509527c7ffd6889fdd580e3dedc642cc59731ea0525e1d6dc",
+      "size": 4181,
+      "normalized_sha256": "bde038d4fa196e6509527c7ffd6889fdd580e3dedc642cc59731ea0525e1d6dc"
+    },
+    "wearable/src/main/resources/base/media/copy.svg": {
+      "role": "index",
+      "sha256": "091f7e034ff9d70cb72ffc1ea11d2e59098c57a09c0c981b656cec309b327041",
+      "size": 1185,
+      "normalized_sha256": "091f7e034ff9d70cb72ffc1ea11d2e59098c57a09c0c981b656cec309b327041"
+    },
+    "wearable/src/main/resources/base/media/ic_back.svg": {
+      "role": "index",
+      "sha256": "8ac9ac66b3968311b92f53c6ec7cad42882ab1ead4f4ee7c2da8b7ef6127a879",
+      "size": 221,
+      "normalized_sha256": "8ac9ac66b3968311b92f53c6ec7cad42882ab1ead4f4ee7c2da8b7ef6127a879"
+    },
+    "wearable/src/main/resources/base/media/ic_chevron_down.svg": {
+      "role": "index",
+      "sha256": "383d3c5203346ef14fc3d830dfa0378849f20be49d50e90e100ea5a590ac0551",
+      "size": 230,
+      "normalized_sha256": "383d3c5203346ef14fc3d830dfa0378849f20be49d50e90e100ea5a590ac0551"
+    },
+    "wearable/src/main/resources/base/media/ic_lock.svg": {
+      "role": "index",
+      "sha256": "c4d7692a9274f0ed7ce4d0d2fcb9fada9d12c3356e63e60bb1fc6202c602f7da",
+      "size": 327,
+      "normalized_sha256": "c4d7692a9274f0ed7ce4d0d2fcb9fada9d12c3356e63e60bb1fc6202c602f7da"
+    },
+    "wearable/src/main/resources/base/media/ic_refresh.svg": {
+      "role": "index",
+      "sha256": "32be0f71ae9d22001fa8c7ec5ddbf46afb08697bd995c7ca4fdf5ce7abb66c4c",
+      "size": 184,
+      "normalized_sha256": "32be0f71ae9d22001fa8c7ec5ddbf46afb08697bd995c7ca4fdf5ce7abb66c4c"
+    },
+    "wearable/src/main/resources/base/media/ic_watch_app.svg": {
+      "role": "index",
+      "sha256": "123d8c85325977e39796ee48480df7281f9961d46219b0de40ff9bedd56348dc",
+      "size": 356,
+      "normalized_sha256": "123d8c85325977e39796ee48480df7281f9961d46219b0de40ff9bedd56348dc"
+    },
+    "wearable/src/main/resources/base/profile/main_pages.json": {
+      "role": "index",
+      "sha256": "7635504e2862db03a7a407565e8e2c39d68c85c2750df6a90a5fb76c27418932",
+      "size": 57,
+      "normalized_sha256": "7635504e2862db03a7a407565e8e2c39d68c85c2750df6a90a5fb76c27418932"
+    },
+    "wearable/src/main/resources/base/profile/network_security_config.json": {
+      "role": "index",
+      "sha256": "050d30942669d47621bd7255a07a139b662e81070dcc0813e0c63714ae8c7892",
+      "size": 608,
+      "normalized_sha256": "050d30942669d47621bd7255a07a139b662e81070dcc0813e0c63714ae8c7892"
+    },
+    "wearable/src/main/resources/en_US/element/string.json": {
+      "role": "index",
+      "sha256": "e1e0515d72e7edfc04a9af49d7201e3eb9cefb476777b8a84f778ac7cdf94aa1",
+      "size": 4294,
+      "normalized_sha256": "e1e0515d72e7edfc04a9af49d7201e3eb9cefb476777b8a84f778ac7cdf94aa1"
+    },
+    "wearable/src/main/resources/rawfile/agconnect-services.json": {
+      "role": "index",
+      "sha256": "64d33f1d84992e32a4ff58d2ee3de860d5e22d92e40d2203abe103ff2de2abc4",
+      "size": 5040,
+      "normalized_sha256": "64d33f1d84992e32a4ff58d2ee3de860d5e22d92e40d2203abe103ff2de2abc4"
     }
   },
   "managed_scope": {

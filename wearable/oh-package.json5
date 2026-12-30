@@ -1,0 +1,10 @@
+{
+  "name": "wearable",
+  "version": "1.0.0",
+  "description": "TimelyNotify HarmonyOS wearable module",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {},
+  "devDependencies": {}
+}

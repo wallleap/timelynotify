@@ -2083,6 +2083,98 @@
     {
       "name": "theme_switch_failed",
       "value": "主题切换失败"
+    },
+    {
+      "name": "watch_sync_title",
+      "value": "手表同步"
+    },
+    {
+      "name": "watch_sync_disabled",
+      "value": "已关闭。开启后，手表可查看最近的未过期通知。"
+    },
+    {
+      "name": "watch_sync_loading",
+      "value": "正在等待手机与手表连接"
+    },
+    {
+      "name": "watch_sync_ready",
+      "value": "已连接 %s，可同步最近 50 条通知"
+    },
+    {
+      "name": "watch_sync_sending",
+      "value": "正在向 %s 同步通知"
+    },
+    {
+      "name": "watch_sync_no_device",
+      "value": "未发现已连接且安装及时通知的鸿蒙手表"
+    },
+    {
+      "name": "watch_sync_no_app",
+      "value": "手表尚未安装及时通知"
+    },
+    {
+      "name": "watch_sync_service_unavailable",
+      "value": "暂时无法使用手表同步服务，请检查连接、华为账号授权或穿戴服务配置"
+    },
+    {
+      "name": "watch_sync_discovering",
+      "value": "正在查找已连接的手表…"
+    },
+    {
+      "name": "watch_sync_choose_device",
+      "value": "选择要同步的手表"
+    },
+    {
+      "name": "watch_sync_save_failed",
+      "value": "保存手表同步设置失败"
+    },
+    {
+      "name": "watch_sync_permission_hint",
+      "value": "请确认手表已配对、安装及时通知，并在华为运动健康中保持连接。若仍无法发现设备，请确认应用已开通 Wear Engine 服务。"
+    },
+    {
+      "name": "watch_content_title",
+      "value": "同步加密通知内容"
+    },
+    {
+      "name": "watch_content_desc",
+      "value": "在这台手表上离线阅读手机已解密的通知。"
+    },
+    {
+      "name": "watch_content_confirm",
+      "value": "允许在 %s 上离线查看？"
+    },
+    {
+      "name": "watch_content_warning",
+      "value": "已解密的标题、正文、来源和验证码将发送到这台手表并加密保存。能解锁手表的人可以查看这些内容。关闭后，离线手表需要重新连接并收到清理指令，才能移除已保存的内容。"
+    },
+    {
+      "name": "watch_content_off",
+      "value": "已停止发送解密内容。离线时，请在重新连接后打开两端应用以清理手表副本。"
+    },
+    {
+      "name": "watch_decrypt_failed",
+      "value": "解密失败，请在手机上检查密钥"
+    },
+    {
+      "name": "watch_default_source",
+      "value": "及时通知"
+    },
+    {
+      "name": "watch_other_source",
+      "value": "其他通知"
+    },
+    {
+      "name": "watch_encrypted_title",
+      "value": "加密通知"
+    },
+    {
+      "name": "watch_encrypted_source",
+      "value": "加密通知"
+    },
+    {
+      "name": "watch_encrypted_subtitle",
+      "value": "请在手机上查看"
     }
   ]
 }

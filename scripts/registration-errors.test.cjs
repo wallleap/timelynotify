@@ -198,7 +198,8 @@ test('完整同步轮次对外保留注册的具体错误并按原规则退避',
       finishSyncRound: async () => { f.state.finished++; } } },
     './DecryptedNotificationService': {}, './EncryptedNotificationResendService': {},
     './MessageCacheStore': { MessageCacheStore: { purgeExpired: async () => 0 } },
-    './NotifyMessageService': {}, './DeviceRegisterService': f.serviceModule
+    './NotifyMessageService': {}, './DeviceRegisterService': f.serviceModule,
+    './WatchSyncService': { WatchSyncService: { notifyLocalDataChanged() {} } }
   }, { AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) },
     setTimeout: () => 1, clearTimeout() {} }).NotifySyncService.getInstance();
   sync.foreground = true;

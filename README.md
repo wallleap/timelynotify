@@ -21,7 +21,7 @@ TODO:
 - [ ] 一多开发，适配更多设备
     - [ ] 手机端横屏
     - [ ] 平板端
-    - [ ] 手表
+    - [x] 手表端（首次安装独立推送 + 手机伴侣同步）
 - [ ] 等 PushKit API 完善点，实现更多推送参数
     - 鸿蒙 Push Kit 通知点击使用 `actionType=0` 携带定位数据：`action=alert`（默认）同步后打开对应详情，
       单服务器视图会切到来源服务；`none` 只回通知首页，`url` 优先。通知中心的卡片不提供复制等操作按钮。
@@ -296,6 +296,39 @@ TYPESCRIPT_PATH=/Applications/DevEco-Studio.app/Contents/tools/ohpm/node_modules
 
 `selected-export-query.test.cjs` 在 Node.js 内存 SQLite 中执行真实建表 SQL、消息模型及导出查询，覆盖五万条历史的少量选择、主键查询计划、分批排序、过期过滤、旧接口兼容、ID 快照和异常释放。无需新增依赖，不打开应用数据库，不替代 HarmonyOS RDB 真机耗时验证；导出仍需在内存保存选中消息和序列化文本，大量全选的内存优化另行处理。
 
+## 手表端（独立推送与手机伴侣同步）
+
+仓库包含独立的 `wearable` HAP，与手机 `entry` 共用包名并从同一应用安装。自定义服务器的配置、推送凭据、通知拉取和原始密文解密仍由手机负责；手表通过 Wear Engine 点对点通信请求脱敏的本地通知快照，并只把展示所需字段缓存到模块私有目录。服务器添加、编辑、删除等管理只在手机端提供，手表端只支持阅读、刷新、来源筛选、清理缓存、首次默认服务器自动注册和复制默认链接。
+
+只有首次安装并打开应用、且手表本机没有旧配置时，才自动向固定默认服务器 `https://timelynotify.oicode.cn/register` 注册，不提供开关。请求只携带手表自己的 Push Token 和 `platform=wearable`，由服务端生成并返回 `device_key`；注册成功后，手表可直接接收该默认服务的推送，不依赖手机在线转发。注册状态与生成的默认入口保存在手表私有目录的独立加密配置中，与手机下发的来源数组分开。后续前台校准和 Token 更新只重绑已保存的 `device_key`，不会再次调用无 Key 注册创建新设备。首次注册失败或进程中断后，普通启动不会静默重建设备，用户可在首页点击刷新主动重试；旧版本已有配置缺少新状态字段时一律视为已完成初始化，升级后不会突然注册。默认服务的 `client_token` 继续内置于手机端用于通知拉取，手表端不保存、不提交或记录该值，自动注册接口也不需要它。
+
+手表首页打开「通知来源」后，来源列表与「清除手表缓存」之间提供「复制默认链接」。注册成功后点击可把 `https://timelynotify.oicode.cn/<device_key>` 写入系统剪贴板，页内显示“默认链接已复制”；写入失败显示“复制失败，请重试”。尚未生成时入口禁用并提示“默认链接尚未生成”。为避免圆屏泄露设备凭证，面板不直接展示 `device_key`；离开来源面板、返回或页面隐藏会清除页内反馈。复制链接本身不触发联网或重新注册。
+
+在手机「我的 → 手表同步」开启后，应用只发现已连接、运行 HarmonyOS 且已安装及时通知的手表。仅有一台时直接保存目标，存在多台时显示设备选择项。选定目标后，手机仅在前台注册 P2P 接收器，收到手表请求时从本地数据库读取最近 50 条未过期归档通知，不额外联网，也不修改同步游标。保存目标或开关失败时会恢复已写入的偏好，不误报已启用。未授权解密内容时可按唯一名称匹配重新配对的设备。已授权时必须匹配设备标识，换表或重新配对需重新选择并确认。
+
+双端应用都在前台时，手表主动拉取快照。手机本地通知同步发布新版本后会提示已连接手表刷新；分包传输逐个校验 UTF-8 安全边界，收齐后核对长度与摘要，校验失败不会覆盖上一份完整缓存。传输或单个分包长时间无进展会退出“同步中”并保留旧缓存。手表离开前台后停止通信，仍可离线阅读上次缓存，过期通知会从列表和详情自动移除。
+
+手表首页针对圆屏使用 `ArcList`、方屏使用纵向列表，支持触摸和表冠滚动。页面提供状态与更新时间、手动刷新、来源筛选和清除本机缓存的二次确认。首页优先显示通知权限与手表独立推送状态，手机离线不会把已绑定的默认推送误报为离线。点击手动刷新会同时重试默认注册（若尚未完成）和手机快照同步。当存在独立推送目标且通知权限已开启时，同一失败周期内累计手动刷新 3 次仍失败，首页独立推送状态与空列表说明会改为提示使用手机查看通知；此后仍可手动刷新，绑定成功、部分成功、禁用或不再需要独立推送时清零该失败周期和提示。首页、「通知来源」和详情页的标题栏随主动滚动弹性收放：上滑整栏收起并将空间让给内容，下滑或回到起点弹性恢复，轻触抖动、惯性、边缘回弹和程序滚动不切换。清除确认页保持固定。点击刷新箭头时按钮缩小、变深并显示圆形按压底，松开回弹，箭头持续旋转，状态以橙色显示「正在同步…」。即使离线或请求快速失败，也会保留约 0.9 秒的可见反馈，随后显示真实同步状态，不会把离线误报为更新成功。列表中的验证码只显示掩码，进入详情后才完整显示并按六位数字分组。Markdown 在手机端转为保留段落、列表、链接地址和代码文本的纯文本，正文最多保留 8000 个 UTF-16 单元并显示截断提示。圆屏多行正文以阅读区中线为中心逐行缩放，标题收起后随阅读区扩大重新缩放，方屏按普通段落显示。长正文和截断说明连续滚动。
+
+当前版本的能力边界：
+
+- 手机伴侣同步（自定义服务器与手机快照）依赖手机与手表应用均处于前台且 Wear Engine 连接可用；手表自己的默认服务器推送不依赖手机在线，但仍受系统通知权限、网络和华为 Push 服务可用性约束。
+- 手表只支持阅读、刷新、来源筛选、清理缓存、首次安装的默认服务器自动注册和复制默认链接，不提供服务器管理、搜索、删除或自定义服务器注册。
+- 单次快照最多 50 条通知，正文超过 8000 个 UTF-16 单元会截断。
+- 默认只同步加密通知占位。在手机「我的 → 手表同步」开启「同步加密通知内容」并确认目标后，已解密的归档通知可在这台手表离线查看。手表保留锁图标，验证码只在详情显示。解密失败时只提示在手机检查密钥。
+- 仅当手表在请求中声明支持安全缓存，手机才通过 Wear Engine 发送可读标题、正文、来源和验证码。手机不发送原始密文、IV、解密密钥或服务器凭据。旧版手表继续接收占位。
+- 含可读加密通知的整份快照使用手表独立随机密钥进行 AES-256-GCM 加密，密钥由系统 Asset Store 保存，禁止同步。能解锁手表的人可查看。仅含普通通知和占位时沿用原有私有文件格式。
+- 关闭内容同步后手机停止发送解密内容并要求手表移除副本。断连时旧内容仍可读，重新连接后请打开两端应用并刷新，或直接在手表「通知来源」清除缓存。关闭总开关也会撤销授权。无法远程保证离线设备立即擦除。
+- 手机伴侣同步需开通华为 Wear Engine 服务并使用匹配的签名指纹。手表端在运行时检查 `SystemCapability.Health.WearEngine`，不支持时手机快照同步显示“同步服务暂不可用”并保留本地缓存，手表自己的默认推送绑定不受该能力检查影响。
+
+构建双端调试 HAP：
+
+```bash
+hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
+```
+
+真机验收步骤与当前未验证项见 [TESTING.md](TESTING.md)。
+
 ## 文档仓库
 
 `docs-source/` 是 [`timelynotify-docs`](https://github.com/wallleap/timelynotify-docs) Git 子模块，固定到客户端仓库记录的文档提交。首次克隆后运行 `git submodule update --init docs-source`；更新文档版本时，先在文档仓库提交，再更新客户端记录的子模块指针。
@@ -425,3 +458,11 @@ CLT: <https://developer.huawei.com/consumer/cn/download/command-line-tools-for-h
 - [握持手状态变化监听](https://developer.huawei.com/consumer/cn/doc/doccenter-references/api/js-apis-awareness-motion#motiononholdinghandchanged-20)
 - [拉起指定类型的应用](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/specified-type-app-redirection)
 - [基于 Service Account 开放鉴权](https://developer.huawei.com/consumer/cn/doc/HMSCore-Guides/open-platform-service-account-0000001053509221)
+
+**Wear Engine**
+
+- [Wear Engine 接入](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/wear-engine-integrate)
+- [手机侧应用开发](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/wear-engine-phone-device-side-app)
+- [手表侧应用开发](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/wear-engine-watch-device-side-app)
+- [手机与手表 P2P 通信（手机侧）](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/phone-p2p-communication)
+- [手机与手表 P2P 通信（手表侧）](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/watch-p2p-communication)
